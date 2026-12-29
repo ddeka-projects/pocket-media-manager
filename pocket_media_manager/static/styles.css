@@ -71,6 +71,8 @@ button.explore-card.home-hero {background:var(--accent);border-color:var(--accen
 .home-hero .explore-name {font-size:1.1rem}
 .home-hero .explore-detail {color:var(--accent-ink)}
 .maintenance {display:grid;grid-template-columns:1fr 1fr;gap:.5rem}
+/* Center a short label when its neighbour wraps to two lines. */
+.maintenance > a.button {display:flex;align-items:center;justify-content:center}
 .file-list {list-style:none;margin:0;padding:0;display:grid;gap:.6rem;color:var(--text-soft);
   line-height:1.4;overflow-wrap:anywhere}
 button:disabled {opacity:.6;cursor:default}
