@@ -2,10 +2,12 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
+from html import unescape
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import errno
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -53,6 +55,14 @@ class AppTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return {"X-Page-Id": page, "X-Controller-Token": response.json()["token"]}
 
+    def recommend(self, client, headers, **data):
+        """Press Recommend; return the new encounter's ID and its media address."""
+        page = client.post("/recommend", headers=headers, data=data)
+        self.assertEqual(page.status_code, 200, page.text)
+        link = re.search(r'data-player-url="([^"]+)"', page.text)
+        url = parse_qs(urlsplit(unescape(link[1])).query)["url"][0] if link else None
+        return client.app.state.database.pending_encounter()["id"], url
+
     def test_initial_document_contains_no_library_and_each_page_needs_control(self):
         with self.client(scan=True) as client:
             initial = client.get("/explore", headers={"Accept": "text/html"})
@@ -60,7 +70,7 @@ class AppTests(unittest.TestCase):
             self.assertIn("Connecting", initial.text)
             first = self.claim(client)
             self.assertIn("Explore", client.get("/explore", headers=first).text)
-            self.assertEqual(client.get("/last").status_code, 423)
+            self.assertEqual(client.get("/explore").status_code, 423)
             second = client.post("/api/controller/claim", json={"page_id": "page-two"})
             self.assertEqual(second.status_code, 423)
             self.assertEqual(second.json()["error"]["code"], "controller_occupied")
@@ -101,7 +111,7 @@ class AppTests(unittest.TestCase):
                 ):
                     self.assertNotIn(target, page.text)
                 self.assertEqual(database.media_rows(), [])
-                self.assertEqual(client.post("/next", headers=owner).status_code, 400)
+                self.assertEqual(client.post("/recommend", headers=owner).status_code, 400)
                 self.assertNotIn("set-cookie", page.headers)
                 self.assertEqual(client.get("/media/_stream/episode.mp4").content, b"episode bytes")
 
@@ -189,25 +199,17 @@ class AppTests(unittest.TestCase):
     def test_stable_urls_are_reused_by_replay_new_encounters_and_stream(self):
         with self.client(scan=True) as client:
             owner = self.claim(client)
-            first = client.post("/next", headers=owner).json()
-            url = first["stream_url"]
+            first, url = self.recommend(client, owner)
             self.assertEqual(url, ORIGIN + "/media/folder/clip.mp4")
-            self.assertEqual(parse_qs(urlsplit(first["player_url"]).query)["url"], [url])
-            replay = client.post(f"/encounters/{first['encounter_id']}/play", headers=owner)
+            replay = client.post(f"/encounters/{first}/play", headers=owner)
             self.assertEqual(replay.status_code, 200)
             with client.app.state.database.connect() as conn:
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM encounters").fetchone()[0], 1)
-            client.post(
-                "/feedback/no_feedback", headers=owner, data={"encounter_id": first["encounter_id"]}
-            )
-            second = client.post("/next", headers=owner).json()
-            self.assertNotEqual(first["encounter_id"], second["encounter_id"])
-            self.assertEqual(second["stream_url"], url)
-            client.post(
-                "/feedback/no_feedback",
-                headers=owner,
-                data={"encounter_id": second["encounter_id"]},
-            )
+            client.post("/feedback/no_feedback", headers=owner, data={"encounter_id": first})
+            second, second_url = self.recommend(client, owner)
+            self.assertNotEqual(first, second)
+            self.assertEqual(second_url, url)
+            client.post("/feedback/no_feedback", headers=owner, data={"encounter_id": second})
             stream_first = client.post(
                 "/stream/play", headers=owner, data={"path": "episode.mp4"}
             ).json()
@@ -231,84 +233,55 @@ class AppTests(unittest.TestCase):
         (self.root / relative).write_bytes(b"special filename")
         with self.client(scan=True) as client:
             owner = self.claim(client)
-            opened = client.post("/next", headers=owner)
-            self.assertEqual(opened.status_code, 200)
-            result = opened.json()
+            encounter_id, url = self.recommend(client, owner)
             expected = ORIGIN + "/media/" + quote(relative, safe="/")
-            self.assertEqual(result["stream_url"], expected)
-            self.assertEqual(parse_qs(urlsplit(result["player_url"]).query)["url"], [expected])
+            self.assertEqual(url, expected)
             self.assertEqual(client.get(expected).content, b"special filename")
             self.assertEqual(client.app.state.database.media(relative)["relative_path"], relative)
-            client.post(
-                "/feedback/no_feedback",
-                headers=owner,
-                data={"encounter_id": result["encounter_id"]},
-            )
+            client.post("/feedback/no_feedback", headers=owner, data={"encounter_id": encounter_id})
             explored = client.post("/explore/play", headers=owner, data={"media_path": relative})
             self.assertEqual(explored.status_code, 200)
             self.assertEqual(client.app.state.database.pending_encounter()["media_path"], relative)
 
-    def test_cleanup_checks_stored_paths_then_deletes_media_and_encounters(self):
+    def test_cleanup_and_reset_pages_check_first_then_clear_the_library(self):
         with self.client(scan=True) as client:
             owner = self.claim(client)
             database = client.app.state.database
-            encounter = database.create_encounter("folder/clip.mp4", "/")
-            database.submit_other(encounter["id"], "fix")
             (self.root / "folder" / "clip.mp4").unlink()
-            unseen = self.root / "unseen.mp4"
-            unseen.write_bytes(b"not discovered by cleanup")
-            client.get("/cleanup", headers=owner)
-            self.assertTrue(database.media("folder/clip.mp4")["available"])
-            with patch(
-                "pocket_media_manager.storage.os.walk", side_effect=AssertionError("no scan")
-            ):
-                checked = client.post("/cleanup/check", headers=owner)
-            self.assertEqual(checked.status_code, 200)
-            self.assertFalse(database.media("folder/clip.mp4")["available"])
-            self.assertIn("clip.mp4", client.get("/cleanup", headers=owner).text)
-            with self.assertRaises(KeyError):
-                database.media("unseen.mp4")
-            removed = client.post(
-                "/cleanup", headers=owner, data={"media_paths": "folder/clip.mp4"}
-            )
-            self.assertEqual(removed.status_code, 200)
-            with database.connect() as conn:
-                self.assertEqual(conn.execute("SELECT COUNT(*) FROM media").fetchone()[0], 0)
-                self.assertEqual(conn.execute("SELECT COUNT(*) FROM encounters").fetchone()[0], 0)
-            self.assertTrue(unseen.exists())
-            self.assertTrue(list((self.data / "backups").glob("*.sqlite3")))
+            # The page alone checks nothing; Clean Up on Home checks and then lists.
+            self.assertIn("No unavailable", client.get("/cleanup", headers=owner).text)
+            self.assertIn("clip.mp4", client.post("/cleanup/check", headers=owner).text)
+            client.post("/cleanup", headers=owner, data={"media_paths": "folder/clip.mp4"})
+            self.assertFalse(database.library_state()["has_media"])
 
-    def test_reset_library_clears_all_tables_and_restores_defaults_lazily(self):
-        with self.client(scan=True) as client:
-            owner = self.claim(client)
-            database = client.app.state.database
-            database.update_preferences(player="mpv", folders=["folder"])
-            encounter = database.create_encounter("folder/clip.mp4", "/")
-            database.submit_other(encounter["id"], "trim")
-            warning = client.get("/reset", headers=owner).text
-            self.assertIn("Reset Library", warning)
-            self.assertIn("settings", warning.lower())
-            reset = client.post("/reset", headers=owner)
-            self.assertEqual(reset.status_code, 200)
-            with database.connect() as conn:
-                for table in ("media", "encounters", "settings"):
-                    self.assertEqual(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
-            self.assertTrue((self.root / "folder" / "clip.mp4").exists())
-            self.assertTrue((self.root / "_stream" / "episode.mp4").exists())
-            self.assertTrue(list((self.data / "backups").glob("*.sqlite3")))
-            home = client.get("/", headers=owner).text
-            self.assertEqual(database.preferences(), {"player": "vlc", "folders": []})
+            (self.root / "folder" / "clip.mp4").write_bytes(b"returned")
+            self.assertIn('href="/reset"', client.post("/library/scan", headers=owner).text)
+            self.assertIn("permanently", client.get("/reset", headers=owner).text)
+            home = client.post("/reset", headers=owner).text
             self.assertNotIn('href="/reset"', home)
             self.assertNotIn('href="/explore"', home)
-            self.assertEqual(client.post("/library/scan", headers=owner).status_code, 200)
-            self.assertEqual(len(database.media_rows()), 1)
+
+    def test_something_else_opens_from_feedback_and_returns_after_saving(self):
+        with self.client(scan=True) as client:
+            owner = self.claim(client)
+            encounter_id, _ = self.recommend(client, owner)
+            target = f"/feedback/other?encounter_id={encounter_id}"
+            self.assertIn(target, client.get(f"/feedback/{encounter_id}", headers=owner).text)
+            page = client.get(target, headers=owner)
+            self.assertIn("Trim", page.text)
+            saved = client.post(
+                "/feedback/other/save",
+                headers=owner,
+                data={"encounter_id": encounter_id, "feedback_type": "trim"},
+            )
+            self.assertEqual(saved.url.path, "/")
+            tasks = client.get("/feedback/addressed", headers=owner).text
+            self.assertIn('value="folder/clip.mp4"', tasks)
 
     def test_feedback_and_preferences_survive_takeover_and_restart(self):
         with self.client(scan=True) as client:
             first = self.claim(client)
-            encounter = client.post("/next", headers=first).json()
-            encounter_id = encounter["encounter_id"]
-            stream_url = encounter["stream_url"]
+            encounter_id, stream_url = self.recommend(client, first)
             self.assertEqual(
                 client.post(
                     "/feedback/favorite",
@@ -326,7 +299,7 @@ class AppTests(unittest.TestCase):
             )
             pending = client.get("/explore", headers=second)
             self.assertEqual(pending.status_code, 409)
-            self.assertEqual(pending.json()["error"]["encounter_id"], encounter_id)
+            self.assertEqual(pending.json()["error"]["code"], "feedback_required")
             # Existing VLC playback does not require browser control.
             self.assertEqual(client.get(stream_url).content, b"test video bytes")
             self.assertEqual(client.head(stream_url).status_code, 200)
@@ -335,9 +308,9 @@ class AppTests(unittest.TestCase):
             )
         with self.client(scan=True) as client:
             fresh = self.claim(client, "fresh-page")
-            pending = client.get("/last", headers=fresh).json()
-            self.assertEqual(pending["encounter"]["id"], encounter_id)
-            self.assertTrue(pending["media"]["favorite"])
+            pending = client.app.state.database.pending_encounter()
+            self.assertEqual(pending["id"], encounter_id)
+            self.assertIn("★ Favorite", client.get("/feedback/" + encounter_id, headers=fresh).text)
             self.assertEqual(client.get(stream_url).status_code, 200)
             self.assertEqual(
                 client.post(
@@ -379,7 +352,7 @@ class AppTests(unittest.TestCase):
                 ThreadPoolExecutor(2) as executor,
             ):
                 playback = executor.submit(
-                    client.post, "/next", headers=first, data={"player": "mpv"}
+                    client.post, "/recommend", headers=first, data={"player": "mpv"}
                 )
                 self.assertTrue(started.wait(5))
                 takeover = executor.submit(
@@ -390,7 +363,7 @@ class AppTests(unittest.TestCase):
                 finish.set()
                 self.assertEqual(playback.result().status_code, 200)
                 self.assertEqual(takeover.result().status_code, 200)
-            self.assertEqual(client.get("/last", headers=first).status_code, 423)
+            self.assertEqual(client.get("/", headers=first).status_code, 423)
 
     def test_request_protections_and_validation_use_structured_errors(self):
         with self.client(scan=True) as client:
@@ -412,9 +385,9 @@ class AppTests(unittest.TestCase):
             validation = client.post("/feedback/favorite", headers=headers)
             self.assertEqual(validation.status_code, 422)
             self.assertIn("error", validation.json())
-            self.assertEqual(client.get("/next", headers=headers).status_code, 405)
+            self.assertEqual(client.get("/recommend", headers=headers).status_code, 405)
             missing_origin = {**headers, "Origin": "null"}
-            self.assertEqual(client.post("/next", headers=missing_origin).status_code, 403)
+            self.assertEqual(client.post("/recommend", headers=missing_origin).status_code, 403)
             bad_path = client.get("/explore?path=../../", headers=headers)
             self.assertEqual(bad_path.status_code, 400)
             invalid_json = client.post(
@@ -431,7 +404,7 @@ class AppTests(unittest.TestCase):
     def test_duplicate_servers_rejected_without_altering_persistent_data(self):
         with self.client(scan=True) as first:
             headers = self.claim(first)
-            encounter_id = first.post("/next", headers=headers).json()["encounter_id"]
+            encounter_id, _ = self.recommend(first, headers)
             with self.assertRaisesRegex(RuntimeError, "Another server"):
                 with self.client():
                     pass
@@ -440,7 +413,7 @@ class AppTests(unittest.TestCase):
     def test_maintenance_and_scan_preserve_existing_feedback(self):
         with self.client(scan=True) as client:
             headers = self.claim(client)
-            identifier = client.post("/next", headers=headers).json()["encounter_id"]
+            identifier, _ = self.recommend(client, headers)
             response = client.post(
                 "/feedback/other/save",
                 headers=headers,

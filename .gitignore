@@ -3,7 +3,5 @@ __pycache__/
 *.pyc
 
 .env
-_mpv_prefs.json
-.tmp/
 /data/
 logs/

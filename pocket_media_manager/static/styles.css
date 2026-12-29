@@ -51,7 +51,6 @@ button.compact,a.compact {padding:.65rem .75rem;font-size:.9rem;font-weight:500}
 .check input {accent-color:var(--accent)}
 .tag {display:inline-block;border:1px solid var(--line-strong);border-radius:999px;
   padding:.08rem .45rem;font-size:.85rem;color:var(--text-soft);overflow-wrap:anywhere}
-.notice {border:1px solid var(--line-strong);border-radius:6px;padding:.8rem;display:grid;gap:.6rem}
 .error {color:var(--bad-text)}
 #stream-status:empty {display:none}
 

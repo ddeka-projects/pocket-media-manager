@@ -26,13 +26,13 @@ def _html(request: Request) -> bool:
 def _feedback_request(request: Request, encounter_id: str) -> bool:
     path = request.url.path
     if request.method == "GET":
-        return path in {f"/feedback/{encounter_id}", "/last"} or (
+        return path == f"/feedback/{encounter_id}" or (
             path == "/feedback/other" and request.query_params.get("encounter_id") == encounter_id
         )
     if request.method == "POST":
         return path == f"/encounters/{encounter_id}/play" or path in {
             "/feedback/" + action
-            for action in (*FEEDBACK, "no_feedback", "favorite", "restore", "other", "other/save")
+            for action in (*FEEDBACK, "no_feedback", "favorite", "restore", "other/save")
         }
     return False
 
@@ -47,8 +47,6 @@ def _pending_response(request: Request, encounter_id: str):
             "error": {
                 "code": "feedback_required",
                 "message": str(FeedbackRequired(encounter_id)),
-                "encounter_id": encounter_id,
-                "feedback_page": _settings(request).public_base_url + path,
             },
         },
         status_code=409,

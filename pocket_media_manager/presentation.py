@@ -4,7 +4,7 @@ from html import escape
 from pathlib import Path
 from fastapi import Request
 from fastapi.responses import HTMLResponse, JSONResponse
-from .service import _db, _settings, _html, _browse_url
+from .service import _db, _html, _browse_url
 from .storage import FEEDBACK
 
 
@@ -146,7 +146,7 @@ def _feedback_page(request: Request, encounter: dict, launch: dict | None = None
     body += '</div><div class="quiet-row">'
     body += _form("/feedback/no_feedback", "No feedback", {"encounter_id": identifier}, "quiet")
     if media["other_feedback"] is None:
-        body += _form("/feedback/other", "Something Else", {"encounter_id": identifier}, "quiet")
+        body += _link("/feedback/other?encounter_id=" + identifier, "Something Else", "quiet")
     body += "</div>"
     return _page("Feedback", body)
 

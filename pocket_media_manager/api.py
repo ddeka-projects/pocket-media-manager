@@ -2,17 +2,15 @@
 
 from collections import Counter
 from pathlib import Path
-from urllib.parse import urlencode
 from html import escape
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from .health import make_health
 from .streaming import media_response, open_media
-from .storage import Conflict, FEEDBACK, OTHER_FEEDBACK, normalize_relative_path
+from .storage import Conflict, OTHER_FEEDBACK, normalize_relative_path
 from .service import (
     _db,
     _settings,
-    _html,
     _remember_player,
     _recommend,
     _encounter,
@@ -122,9 +120,9 @@ def remember_player(request: Request, player: str = Form(...)) -> dict:
 
 @router.post("/library/scan")
 def scan_library(request: Request):
-    count = _db(request).scan_catalog()
+    _db(request).scan_catalog()
     _db(request).backup(daily=True)
-    return RedirectResponse("/", 303) if _html(request) else {"media_count": count}
+    return RedirectResponse("/", 303)
 
 
 @router.post("/recommend", response_class=HTMLResponse)
@@ -132,19 +130,6 @@ def recommend(request: Request, player: str | None = Form(None)):
     _remember_player(request, player)
     encounter = _recommend(request)
     return _feedback_page(request, encounter, _launch(request, encounter))
-
-
-@router.post("/next")
-def next_video(request: Request, player: str | None = Form(None)) -> dict:
-    _remember_player(request, player)
-    encounter = _recommend(request)
-    result = _launch(request, encounter)
-    base = _settings(request).public_base_url
-    result["feedback"] = {
-        key: f"{base}/feedback/{key}" for key in (*FEEDBACK, "no_feedback", "other", "favorite")
-    }
-    result["feedback_page"] = f"{base}/feedback/{encounter['id']}"
-    return result
 
 
 @router.get("/select", response_class=HTMLResponse)
@@ -308,11 +293,7 @@ def replay_encounter(request: Request, encounter_id: str):
 @router.post("/feedback/favorite")
 def favorite_feedback(request: Request, encounter_id: str = Form(...), favorite: bool = Form(...)):
     _db(request).preference_for_encounter(encounter_id, "favorite", favorite)
-    return (
-        RedirectResponse("/feedback/" + encounter_id, 303)
-        if _html(request)
-        else {"favorite": favorite}
-    )
+    return RedirectResponse("/feedback/" + encounter_id, 303)
 
 
 @router.post("/feedback/restore")
@@ -322,19 +303,7 @@ def restore_preference(
     if preference not in {"less_often", "not_for_me"}:
         raise ValueError("Only frequency or recommendation eligibility can be restored here")
     _db(request).preference_for_encounter(encounter_id, preference, False)
-    return (
-        RedirectResponse("/feedback/" + encounter_id, 303)
-        if _html(request)
-        else {"preference": preference, "enabled": False}
-    )
-
-
-@router.post("/feedback/other")
-def begin_other(request: Request, encounter_id: str = Form(...)):
-    encounter = _db(request).encounter(encounter_id)
-    if encounter["feedback"] is not None or _db(request).blocked(encounter["media_path"]):
-        raise Conflict("This encounter is closed or already has Something Else feedback")
-    return RedirectResponse("/feedback/other?" + urlencode({"encounter_id": encounter_id}), 303)
+    return RedirectResponse("/feedback/" + encounter_id, 303)
 
 
 @router.get("/feedback/other", response_class=HTMLResponse)
@@ -360,7 +329,8 @@ def other_page(request: Request, encounter_id: str):
 
 @router.post("/feedback/other/save")
 def save_other(request: Request, encounter_id: str = Form(...), feedback_type: str = Form(...)):
-    return _feedback_response(request, _db(request).submit_other(encounter_id, feedback_type))
+    encounter = _db(request).submit_other(encounter_id, feedback_type)
+    return RedirectResponse(encounter["return_path"], 303)
 
 
 @router.get("/feedback/addressed", response_class=HTMLResponse)
@@ -387,7 +357,7 @@ def addressed_page(request: Request):
 @router.post("/feedback/addressed")
 def save_addressed(request: Request, media_paths: list[str] = Form(default=[])):
     _db(request).resolve_tasks(media_paths)
-    return RedirectResponse("/", 303) if _html(request) else {"ok": True}
+    return RedirectResponse("/", 303)
 
 
 @router.get("/feedback/{encounter_id}", response_class=HTMLResponse)
@@ -397,7 +367,8 @@ def resume_feedback(request: Request, encounter_id: str):
 
 @router.post("/feedback/{feedback}")
 def submit_feedback(request: Request, feedback: str, encounter_id: str = Form(...)):
-    return _feedback_response(request, _db(request).submit_feedback(encounter_id, feedback))
+    encounter = _db(request).submit_feedback(encounter_id, feedback)
+    return RedirectResponse(encounter["return_path"], 303)
 
 
 @router.get("/cleanup", response_class=HTMLResponse)
@@ -423,13 +394,13 @@ def cleanup_page(request: Request):
 @router.post("/cleanup/check")
 def check_cleanup(request: Request):
     _db(request).check_available_paths()
-    return RedirectResponse("/cleanup", 303) if _html(request) else {"ok": True}
+    return RedirectResponse("/cleanup", 303)
 
 
 @router.post("/cleanup")
 def cleanup_records(request: Request, media_paths: list[str] = Form(default=[])):
     _db(request).cleanup(media_paths)
-    return RedirectResponse("/", 303) if _html(request) else {"ok": True}
+    return RedirectResponse("/", 303)
 
 
 @router.get("/reset", response_class=HTMLResponse)
@@ -445,22 +416,4 @@ def reset_page():
 @router.post("/reset")
 def reset_library(request: Request):
     _db(request).reset_library()
-    return RedirectResponse("/", 303) if _html(request) else {"ok": True}
-
-
-@router.get("/last")
-def last(request: Request):
-    encounter = _db(request).pending_encounter() or _db(request).latest_encounter()
-    if not encounter:
-        raise KeyError("No encounter has been made yet")
-    return {"encounter": encounter, "media": _db(request).media(encounter["media_path"])}
-
-
-def _feedback_response(request: Request, encounter: dict) -> dict | RedirectResponse:
-    if _html(request):
-        return RedirectResponse(encounter["return_path"], 303)
-    return {
-        "ok": True,
-        "encounter_id": encounter["id"],
-        "feedback": encounter["feedback"],
-    }
+    return RedirectResponse("/", 303)

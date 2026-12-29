@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import json
-import logging
 import os
-import shutil
 import sqlite3
 import stat
 import time
@@ -15,9 +13,7 @@ from threading import RLock
 from typing import Any, Iterator
 
 from .config import Settings
-from .process_lock import ProcessLock
 
-logger = logging.getLogger(__name__)
 
 FEEDBACK = {
     "enjoyed": "Enjoyed it",
@@ -28,8 +24,6 @@ FEEDBACK = {
 }
 OTHER_FEEDBACK = {"remake": "Remake", "fix": "Fix", "trim": "Trim"}
 SCHEMA_VERSION = 3
-# Former location inside the media directory; see Database._import_previous_data.
-PREVIOUS_DATA_FOLDER = ".pocket-media-manager"
 
 
 def now_iso() -> str:
@@ -92,7 +86,6 @@ class Database:
         self._require_root()
         self.settings.data_root.mkdir(exist_ok=True)
         self.backup_folder.mkdir(exist_ok=True)
-        self._import_previous_data()
         with closing(sqlite3.connect(self.path)) as conn:
             version = conn.execute("PRAGMA user_version").fetchone()[0]
             if version not in (0, SCHEMA_VERSION):
@@ -144,21 +137,6 @@ class Database:
                 COMMIT;
                 """
             )
-
-    def _import_previous_data(self) -> None:
-        """Copy data once from its former media-directory folder, leaving that intact."""
-        previous = self.settings.media_root / PREVIOUS_DATA_FOLDER
-        source = previous / self.path.name
-        if self.path.exists() or not source.is_file():
-            return
-        # Older builds lock the media directory. Never copy while one is still saving.
-        with ProcessLock(self.settings.media_root):
-            for snapshot in (previous / "backups").glob("backup-*.sqlite3"):
-                shutil.copy2(snapshot, self.backup_folder / snapshot.name)
-            # Publish the database last, so an interrupted import simply runs again.
-            with closing(sqlite3.connect(source.as_uri() + "?mode=rw", uri=True)) as conn:
-                self._write_snapshot(conn, self.path)
-        logger.info("Imported the library database from %s; that folder is now unused", previous)
 
     @staticmethod
     def _write_snapshot(conn: sqlite3.Connection, target: Path) -> None:
@@ -480,13 +458,6 @@ class Database:
             if not row:
                 raise KeyError("Encounter not found")
             return dict(row)
-
-    def latest_encounter(self) -> dict[str, Any] | None:
-        with self.connect() as conn:
-            row = conn.execute(
-                "SELECT id FROM encounters ORDER BY selected_at DESC,id DESC LIMIT 1"
-            ).fetchone()
-        return self.encounter(row[0]) if row else None
 
     def _require_open(self, conn: sqlite3.Connection, encounter_id: str) -> None:
         row = conn.execute(

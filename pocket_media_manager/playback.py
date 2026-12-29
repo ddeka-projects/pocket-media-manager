@@ -27,12 +27,10 @@ def _launch_mpv(settings: Settings, path: Path) -> None:
 
 def _launch(request: Request, encounter: dict) -> dict:
     database = _db(request)
-    result = {
-        "encounter_id": encounter["id"],
-        "file_name": Path(encounter["relative_path"]).name,
-        "player": request.state.preferences["player"],
-        "launched": False,
-    }
+    """Open the player; return its VLC link or an error for the feedback page."""
+    settings = _settings(request)
+    player = request.state.preferences["player"]
+    result = {}
     preparation_error = None
     try:
         path = database.verify_media(encounter["media_path"])
@@ -44,17 +42,16 @@ def _launch(request: Request, encounter: dict) -> dict:
         try:
             if preparation_error:
                 raise preparation_error
-            if result["player"] == "mpv":
-                _launch_mpv(_settings(request), path)
-                result["launched"] = True
+            if player == "mpv":
+                _launch_mpv(settings, path)
             else:
-                result["stream_url"] = build_stream_url(_settings(request), encounter["media_path"])
-                result["player_url"] = build_vlc_url(result["stream_url"])
+                stream_url = build_stream_url(settings, encounter["media_path"])
+                result["player_url"] = build_vlc_url(stream_url)
         except (OSError, ValueError) as error:
             message = str(error)
             if (
                 isinstance(error, FileNotFoundError)
-                and result["player"] == "mpv"
+                and player == "mpv"
                 and preparation_error is None
             ):
                 message = "mpv was not found. Set POCKET_MEDIA_MANAGER_MPV_PATH in .env to its full executable path."

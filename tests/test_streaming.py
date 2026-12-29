@@ -117,12 +117,8 @@ class StreamingTests(unittest.TestCase):
 
     def test_paths_outside_media_and_unsupported_files_are_not_served(self):
         (self.root / "notes.txt").write_bytes(b"private notes")
-        leftover = self.root / ".pocket-media-manager" / "pocket-media.sqlite3"
-        leftover.parent.mkdir()
-        leftover.write_bytes(b"former database")
         for path in (
             "/media/notes.txt",
-            "/media/.pocket-media-manager/pocket-media.sqlite3",
             "/media/%2e%2e/secret.mp4",
             "/media/..%5csecret.mp4",
             "/media/%2fetc/passwd",
