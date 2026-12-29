@@ -57,8 +57,9 @@ the `Accept` header, with JSON shaped as
 Normal requests need `X-Page-Id` and the `X-Controller-Token` issued by
 `POST /api/controller/claim` or `/takeover`. While a clip awaits feedback, other
 operations return 409 `feedback_required`, or redirect to the feedback page.
-`/health`, static assets, and `/media/{relative_path}` need no ownership. GET
-requests never select, launch, or scan clips.
+`/health`, static assets, `/media/{relative_path}`, and
+`/stream-media/{folder}/{path}` need no ownership. GET requests never select,
+launch, or scan clips.
 
 ## Catalog and stored state
 
@@ -102,10 +103,12 @@ atomically; checks run at startup and hourly. Home decides which actions to show
 from table emptiness, not eligibility or task counts.
 
 VLC media addresses are derived from the configured origin and URL-encoded
-media-root relative path: `/media/{relative_path}`. The same endpoint serves
-Stream files without cataloguing them. mpv opens the local Windows path.
-File serving is restricted to supported media types inside the root and
-excludes linked paths.
+media-root relative path: `/media/{relative_path}`. Stream files are
+served without cataloguing them. Those inside the media root use the same
+address; those elsewhere use `/stream-media/{folder name}/{path}`, which is why
+Stream folder names must differ. mpv opens the local Windows path. File serving
+is restricted to supported media types inside the media root or a configured
+Stream folder, and excludes linked paths.
 
 ## Interface conventions
 
@@ -142,7 +145,7 @@ startup with a logged explanation.
 | `POCKET_MEDIA_MANAGER_HOST` | Listener address, `0.0.0.0`. |
 | `POCKET_MEDIA_MANAGER_PORT` | TCP port, `8787`. |
 | `POCKET_MEDIA_MANAGER_PUBLIC_BASE_URL` | LAN HTTP(S) origin used by VLC; defaults to loopback and the configured port. |
-| `POCKET_MEDIA_MANAGER_STREAM_FOLDER` | Folder inside the media root, `_stream`. |
+| `POCKET_MEDIA_MANAGER_STREAM_FOLDER` | Stream folders separated by `\|`, `_stream`. A plain name is inside the media root; a full path can be anywhere. See [Stream folders](usage.md#stream-folders). |
 | `POCKET_MEDIA_MANAGER_SUPPORTED_EXTENSIONS` | `.mp4,.mkv,.mov,.avi,.webm,.ts`. |
 | `POCKET_MEDIA_MANAGER_MPV_PATH` | mpv executable name or path, `mpv`. |
 

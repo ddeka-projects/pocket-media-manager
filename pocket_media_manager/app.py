@@ -84,7 +84,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             validate_request(request, request.app.state.settings)
             path = request.url.path
             public = (
-                path in PUBLIC_PATHS or path.startswith("/static/") or path.startswith("/media/")
+                path in PUBLIC_PATHS
+                or path.startswith("/static/")
+                or path.startswith("/media/")
+                or path.startswith("/stream-media/")
             )
             if public:
                 response = await call_next(request)

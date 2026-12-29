@@ -21,6 +21,14 @@ def build_stream_url(settings: Settings, relative_path: str) -> str:
     return f"{settings.public_base_url}/media/{quote(relative, safe='/')}"
 
 
+def build_stream_folder_url(settings: Settings, root: Path, target: Path) -> str:
+    """Folders inside the media root keep their /media/ address; others go by folder name."""
+    if target.is_relative_to(settings.media_root):
+        return build_stream_url(settings, target.relative_to(settings.media_root).as_posix())
+    relative = f"{root.name}/{target.relative_to(root).as_posix()}"
+    return f"{settings.public_base_url}/stream-media/{quote(relative, safe='/')}"
+
+
 def _launch_mpv(settings: Settings, path: Path) -> None:
     subprocess.Popen([settings.mpv_path, str(path)])
 

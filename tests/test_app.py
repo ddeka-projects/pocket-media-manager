@@ -210,10 +210,10 @@ class AppTests(unittest.TestCase):
             self.assertEqual(second_url, url)
             client.post("/feedback/no_feedback", headers=owner, data={"encounter_id": second})
             stream_first = client.post(
-                "/stream/play", headers=owner, data={"path": "episode.mp4"}
+                "/stream/play", headers=owner, data={"path": "_stream/episode.mp4"}
             ).json()
             stream_second = client.post(
-                "/stream/play", headers=owner, data={"path": "episode.mp4"}
+                "/stream/play", headers=owner, data={"path": "_stream/episode.mp4"}
             ).json()
             self.assertEqual(stream_first["player_url"], stream_second["player_url"])
             stream_url = parse_qs(urlsplit(stream_first["player_url"]).query)["url"][0]
@@ -503,6 +503,89 @@ class AppTests(unittest.TestCase):
             page = client.get("/", headers=self.claim(client)).text
         self.assertIn(f"<dt>Library</dt><dd>{self.root.resolve()}</dd>", page)
         self.assertIn(f"<dt>Stream</dt><dd>{self.root.resolve() / '_stream'}</dd>", page)
+
+    def use_stream_folders(self, *folders):
+        self.settings = Settings(
+            self.root, self.data, public_base_url=ORIGIN, stream_folders=tuple(map(Path, folders))
+        )
+
+    def test_stream_lists_each_configured_folder_before_its_contents(self):
+        outside = Path(self.enterContext(TemporaryDirectory())).resolve()
+        (outside / "Shows" / "Season 1").mkdir(parents=True)
+        (outside / "Shows" / "Season 1" / "a&b.mp4").write_bytes(b"show bytes")
+        missing = outside / "Unplugged"
+        for folders in (["_stream"], ["_stream", outside / "Shows", missing]):
+            self.use_stream_folders(*folders)
+            with self.subTest(folders=folders), self.client() as client:
+                owner = self.claim(client)
+                top = client.get("/stream", headers=owner).text
+                self.assertEqual(
+                    top.count('class="button explore-card explore-folder"'), len(folders)
+                )
+                self.assertIn('href="/stream?path=_stream"', top)
+                self.assertNotIn("episode.mp4", top)
+                inside = client.get("/stream?path=_stream", headers=owner).text
+                self.assertIn('data-stream-path="_stream/episode.mp4"', inside)
+                self.assertIn('href="/stream"', inside)
+        with self.client() as client:
+            owner = self.claim(client)
+            show = client.get("/stream?path=Shows", headers=owner).text
+            self.assertIn('href="/stream?path=Shows%2FSeason+1"', show)
+            season = client.get("/stream?path=Shows/Season 1", headers=owner).text
+            self.assertIn('data-stream-path="Shows/Season 1/a&amp;b.mp4"', season)
+            unplugged = client.get("/stream?path=Unplugged", headers=owner)
+            self.assertEqual(unplugged.status_code, 200)
+            self.assertIn("This folder is unavailable", unplugged.text)
+            self.assertEqual(client.get("/stream?path=Other", headers=owner).status_code, 400)
+            home = client.get("/", headers=owner).text
+            self.assertIn(f"<dd>{outside / 'Shows'}</dd><dd>{missing}</dd>", home)
+
+    def test_outside_stream_folder_plays_in_both_players_and_serves_only_its_media(self):
+        outside = Path(self.enterContext(TemporaryDirectory())).resolve()
+        shows = outside / "Shows"
+        shows.mkdir()
+        episode = shows / "one #1.mp4"
+        episode.write_bytes(b"show bytes")
+        (shows / "notes.txt").write_bytes(b"notes")
+        (outside / "secret.mp4").write_bytes(b"secret")
+        self.use_stream_folders("_stream", shows)
+        with self.client(scan=True) as client:
+            owner = self.claim(client)
+            play = {"path": "Shows/one #1.mp4"}
+            payload = client.post("/stream/play", headers=owner, data=play).json()
+            url = parse_qs(urlsplit(payload["player_url"]).query)["url"][0]
+            self.assertEqual(url, ORIGIN + "/stream-media/Shows/one%20%231.mp4")
+            # VLC has no page identity, so these requests carry no ownership headers.
+            self.assertEqual(client.get(url).content, b"show bytes")
+            self.assertEqual(client.head(url).status_code, 200)
+            self.assertEqual(client.get(url, headers={"Range": "bytes=0-3"}).content, b"show")
+            for path in (
+                "Shows/notes.txt",
+                "Shows",
+                "Shows/%2e%2e/secret.mp4",
+                "Shows/..%5csecret.mp4",
+                "secret.mp4",
+                "folder/clip.mp4",
+            ):
+                with self.subTest(path=path):
+                    self.assertEqual(client.get("/stream-media/" + path).status_code, 404)
+            client.post("/settings/player", headers=owner, data={"player": "mpv"})
+            with patch("pocket_media_manager.playback.subprocess.Popen") as popen:
+                launched = client.post("/stream/play", headers=owner, data=play).json()
+            self.assertEqual(launched, {"launched": True})
+            self.assertEqual(popen.call_args.args[0][1], str(episode))
+            rows = client.app.state.database.media_rows()
+            self.assertEqual([row["relative_path"] for row in rows], ["folder/clip.mp4"])
+
+    def test_every_stream_folder_inside_the_library_is_left_out_of_it(self):
+        (self.root / "Shows").mkdir()
+        (self.root / "Shows" / "one.mp4").write_bytes(b"one")
+        self.use_stream_folders("_stream", "Shows")
+        with self.client(scan=True) as client:
+            rows = client.app.state.database.media_rows()
+            self.assertEqual([row["relative_path"] for row in rows], ["folder/clip.mp4"])
+            owner = self.claim(client)
+            self.assertEqual(client.get("/explore?path=Shows", headers=owner).status_code, 400)
 
     def test_backup_is_valid_and_restore_preserves_feedback(self):
         with self.client(scan=True) as client:

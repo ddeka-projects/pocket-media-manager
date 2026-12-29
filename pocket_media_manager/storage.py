@@ -241,7 +241,6 @@ class Database:
         with self.scan_lock:
             self._require_root()
             root = self.settings.media_root
-            stream_root = (root / self.settings.stream_folder).resolve()
             found: list[str] = []
 
             def scan_error(error: OSError) -> None:
@@ -255,7 +254,8 @@ class Database:
                 folders[:] = [
                     name
                     for name in folders
-                    if not _is_link((parent / name).lstat()) and (parent / name) != stream_root
+                    if not _is_link((parent / name).lstat())
+                    and (parent / name) not in self.settings.stream_folders
                 ]
                 for name in filenames:
                     path = parent / name
@@ -366,8 +366,8 @@ class Database:
         root = self.settings.media_root
         path = root / normalize_relative_path(media_path)
         resolved = path.resolve()
-        if not resolved.is_relative_to(root) or resolved.is_relative_to(
-            (root / self.settings.stream_folder).resolve()
+        if not resolved.is_relative_to(root) or any(
+            resolved.is_relative_to(folder) for folder in self.settings.stream_folders
         ):
             raise ValueError("Media path is not allowed")
         # Do not start following links or Windows junctions after cataloguing.

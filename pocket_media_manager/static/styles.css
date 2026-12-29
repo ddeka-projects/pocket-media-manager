@@ -78,7 +78,7 @@ button.explore-card.home-hero {background:var(--accent);border-color:var(--accen
 button:disabled {opacity:.6;cursor:default}
 .locations {display:grid;grid-template-columns:auto 1fr;gap:.3rem .9rem;margin:0;
   font-size:.8rem;color:var(--muted)}
-.locations dt {font-weight:600} .locations dd {margin:0;overflow-wrap:anywhere}
+.locations dt {font-weight:600} .locations dd {grid-column:2;margin:0;overflow-wrap:anywhere}
 
 /* Feedback choices. */
 .feedback-actions {display:grid;grid-template-columns:1fr auto;gap:.6rem}

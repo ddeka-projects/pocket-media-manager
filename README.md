@@ -24,7 +24,8 @@ POCKET_MEDIA_MANAGER_MPV_PATH=mpv
 The media directory must already exist and use an absolute path outside this
 repository. Use the PC's LAN address for phone playback. Set the full mpv
 executable path if it is not on PATH. Real environment variables override `.env`;
-Windows backslashes are read literally.
+Windows backslashes are read literally. To stream from more folders or drives, see
+[Stream folders](docs/usage.md#stream-folders).
 
 Install automatic startup from ordinary PowerShell:
 

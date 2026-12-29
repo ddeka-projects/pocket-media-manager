@@ -94,21 +94,29 @@ def _recommend(request: Request, folders: list[str] | None = None) -> dict:
     )
 
 
-def _relative_folder(request: Request, value: str | None, stream: bool = False) -> str:
+def _relative_folder(request: Request, value: str | None) -> str:
     settings = _settings(request)
-    root = (
-        (settings.media_root / settings.stream_folder).resolve() if stream else settings.media_root
-    )
+    root = settings.media_root
     relative = normalize_relative_path(value) if value else ""
     target = (root / relative).resolve()
     if not target.is_relative_to(root):
         raise ValueError("Folder path is not allowed")
-    if not stream and target.is_relative_to(
-        (settings.media_root / settings.stream_folder).resolve()
-    ):
+    if any(target.is_relative_to(folder) for folder in settings.stream_folders):
         raise ValueError("Use Stream for this folder")
     # Keep the catalog/link spelling: Windows resolve() can change folder casing.
     return relative
+
+
+def _stream_path(settings: Settings, value: str) -> tuple[Path, Path]:
+    """Resolve "<Stream folder name>/<path inside it>" to that folder and the full path."""
+    name, _, inside = normalize_relative_path(value).partition("/")
+    for root in settings.stream_folders:
+        if root.name == name:
+            target = root / inside
+            if not target.resolve().is_relative_to(root):
+                raise ValueError("Folder path is not allowed")
+            return root, target
+    raise ValueError("Stream folder not found")
 
 
 def _browse_url(mode: str, path: str) -> str:

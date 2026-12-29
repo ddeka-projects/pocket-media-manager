@@ -15,8 +15,8 @@ and configuration are in [design.md](design.md).
 - **Explore** browses the catalog and opens a clip you choose, including clips
   on a cooldown or marked Not for me. Favorites are green and Not for me clips
   are red, each with a text badge.
-- **Stream** plays files from the separate Stream folder, with no catalog,
-  recommendations, or feedback.
+- **Stream** lists your [Stream folders](#stream-folders) and plays files from
+  them, with no catalog, recommendations, or feedback.
 - **Address Other Feedback** and **Reset Library** are under
   [Maintenance](#maintenance).
 
@@ -103,6 +103,32 @@ deleted. A renamed or moved file therefore appears as one removed and one added.
 The app never changes media files. Playback addresses stay the same across
 restarts, for example `http://<PC>:8787/media/Anime/clip.mp4`. The app does not
 transcode, save playback positions, or track whether you finished a clip.
+
+## Stream folders
+
+Stream shows one card per folder in `POCKET_MEDIA_MANAGER_STREAM_FOLDER`, in the
+order listed and named after the folder. `_stream` is only the default. Separate
+folders with `|`, then run `restart-server.cmd`:
+
+```text
+POCKET_MEDIA_MANAGER_STREAM_FOLDER=_stream|D:\Shows|F:\Courses
+```
+
+A plain name means a folder inside your media directory. A full path can be
+anywhere else, including another drive. The server does not start, and logs why,
+if two folders have the same name (ignoring case), overlap each other, or contain
+the media directory, or if one is a whole drive or overlaps this repository. A
+missing folder or disconnected drive only shows as unavailable when you open it.
+
+Folders inside the media directory are left out of the library, so changing the
+list affects the next Refresh Library:
+
+- **Adding a folder that is already in your library deletes its clips' records**,
+  including favorites and feedback. The app asks first only above the usual 10%.
+- Removing a folder from the list adds its files to the library, where they can be
+  recommended.
+
+Folders outside the media directory never affect the library.
 
 ## Maintenance
 

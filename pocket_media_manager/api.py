@@ -17,6 +17,7 @@ from .service import (
     _relative_folder,
     _browse_url,
     _stream_files,
+    _stream_path,
 )
 from .presentation import (
     _page,
@@ -38,7 +39,7 @@ from .presentation import (
     SHUFFLE_ICON,
     STREAM_ICON,
 )
-from .playback import _launch, _launch_mpv, build_stream_url, build_vlc_url
+from .playback import _launch, _launch_mpv, build_stream_folder_url, build_vlc_url
 
 router = APIRouter()
 APP_ICON_PATH = Path(__file__).resolve().parents[1] / "pocket-manager-icon.png"
@@ -97,7 +98,7 @@ def home(request: Request):
         body += _home_card(
             "/explore", FOLDER_ICON, "Explore", "Browse the library folder by folder"
         )
-    body += _home_card("/stream", STREAM_ICON, "Stream", "Play files from the Stream folder")
+    body += _home_card("/stream", STREAM_ICON, "Stream", "Play files from your Stream folders")
     body += "</div>" + _form(
         "/library/refresh",
         "Refresh Library",
@@ -109,9 +110,10 @@ def home(request: Request):
         body += _link("/reset", "Reset Library", "compact")
         body += _link("/feedback/addressed", "Address Other Feedback", "compact") + "</div>"
     settings = _settings(request)
+    streams = "".join(f"<dd>{escape(str(folder))}</dd>" for folder in settings.stream_folders)
     body += f"""<dl class="locations">
 <dt>Library</dt><dd>{escape(str(settings.media_root))}</dd>
-<dt>Stream</dt><dd>{escape(str(settings.media_root / settings.stream_folder))}</dd></dl>"""
+<dt>Stream</dt>{streams}</dl>"""
     return _page("Pocket Media Manager", body)
 
 
@@ -229,15 +231,20 @@ def play_explored(request: Request, media_path: str = Form(...)):
 
 @router.get("/stream", response_class=HTMLResponse)
 def stream_browse(request: Request, path: str | None = None):
-    relative = _relative_folder(request, path, stream=True)
-    root = (_settings(request).media_root / _settings(request).stream_folder).resolve()
-    current = root / relative
+    """List the configured folders, then browse inside one; paths start with its name."""
+    settings = _settings(request)
+    relative = normalize_relative_path(path) if path else ""
     body = _folder_header("stream", "Stream", relative) + '<div class="toolbar">'
     if relative:
         parent = relative.rsplit("/", 1)[0] if "/" in relative else ""
         body += _link(_browse_url("stream", parent), "‹ Back", "pill")
     body += _link("/", "Home", "pill")
     body += '</div><p id="stream-status" aria-live="polite"></p>'
+    if not relative:
+        names = [folder.name for folder in settings.stream_folders]
+        cards = [_explore_folder(name, name, "stream") for name in names]
+        return _page("Stream", body + _explore_section("folders", "Folders", cards))
+    _, current = _stream_path(settings, relative)
     if current.is_dir():
         descendants = _stream_files(request, current)
         folders = sorted(
@@ -247,33 +254,35 @@ def stream_browse(request: Request, path: str | None = None):
         files = sorted(
             (item for item in descendants if item.parent == current), key=lambda p: p.name.lower()
         )
-        prefix = relative + "/" if relative else ""
+        prefix = relative + "/"
         if folders:
             cards = [_explore_folder(folder, prefix + folder, "stream") for folder in folders]
             body += _explore_section("folders", "Folders", cards)
         if files:
-            cards = [_stream_file(item.name, item.relative_to(root).as_posix()) for item in files]
+            cards = [_stream_file(item.name, prefix + item.name) for item in files]
             body += _explore_section("files", "Files", cards)
+        if not descendants:
+            body += "<p>No supported media files here.</p>"
     else:
-        body += "<p>Create the configured Stream folder and put direct-play media there.</p>"
+        body += (
+            "<p>This folder is unavailable. Check that it exists and its drive is connected.</p>"
+        )
     return _page("Stream", body)
 
 
 @router.post("/stream/play")
 def stream_play(request: Request, path: str = Form(...)) -> dict:
     settings = _settings(request)
-    relative = normalize_relative_path(path)
-    media_path = normalize_relative_path(settings.stream_folder + "/" + relative)
-    target = settings.media_root / media_path
+    root, target = _stream_path(settings, path)
     if target.suffix.lower() not in settings.supported_extensions:
         raise ValueError("Stream file not found or unsupported")
     with _db(request).idle():
-        stream, _ = open_media(settings.media_root, target)
+        stream, _ = open_media(root, target)
         stream.close()
         if request.state.preferences["player"] == "mpv":
             _launch_mpv(settings, target)
             return {"launched": True}
-        return {"player_url": build_vlc_url(build_stream_url(settings, media_path))}
+        return {"player_url": build_vlc_url(build_stream_folder_url(settings, root, target))}
 
 
 @router.get("/media/{relative_path:path}")
@@ -288,6 +297,19 @@ def stream_media(request: Request, relative_path: str):
     if path.suffix.lower() not in settings.supported_extensions:
         raise HTTPException(404, "Media file unavailable")
     return media_response(settings.media_root, path, request)
+
+
+@router.get("/stream-media/{stream_path:path}")
+@router.head("/stream-media/{stream_path:path}")
+def stream_folder_media(request: Request, stream_path: str):
+    settings = _settings(request)
+    try:
+        root, path = _stream_path(settings, stream_path)
+    except ValueError:
+        raise HTTPException(404, "Media file unavailable") from None
+    if path.suffix.lower() not in settings.supported_extensions:
+        raise HTTPException(404, "Media file unavailable")
+    return media_response(root, path, request)
 
 
 @router.post("/encounters/{encounter_id}/play", response_class=HTMLResponse)

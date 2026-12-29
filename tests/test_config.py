@@ -47,6 +47,37 @@ class ConfigurationTests(unittest.TestCase):
             with self.subTest(name=name, value=value), self.assertRaises(ValueError):
                 load_settings(self.env, environ={"POCKET_MEDIA_MANAGER_" + name: value})
 
+    def stream_folders(self, value):
+        environ = {"POCKET_MEDIA_MANAGER_STREAM_FOLDER": value}
+        return load_settings(self.env, environ=environ).stream_folders
+
+    def test_stream_folders_are_relative_to_the_media_root_or_absolute(self):
+        root = self.root.resolve()
+        outside = root.parent / "not-connected" / "Shows"
+        self.assertEqual(load_settings(self.env, environ={}).stream_folders, (root / "_stream",))
+        self.assertEqual(self.stream_folders("_stream"), (root / "_stream",))
+        self.assertEqual(
+            self.stream_folders(rf"_stream | nested\Films | {outside} |"),
+            (root / "_stream", root / "nested" / "Films", outside),
+        )
+        self.assertEqual(self.stream_folders(str(outside)), (outside,))
+
+    def test_ambiguous_or_unsafe_stream_folders_are_rejected(self):
+        root = self.root.resolve()
+        for value, message in (
+            ("|", "at least one"),
+            ("../Shows", "full path"),
+            (".", "contain the media directory"),
+            (str(root.parent), "contain the media directory"),
+            (root.anchor, "whole drive"),
+            (str(REPOSITORY / "data"), "repository"),
+            ("_stream|_stream", "overlap"),
+            ("_stream|_stream/Shows", "overlap"),
+            (f"Shows|{root.parent / 'other' / 'shows'}", "different"),
+        ):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, message):
+                self.stream_folders(value)
+
     def test_missing_media_root_is_actionable(self):
         with self.assertRaisesRegex(ValueError, "POCKET_MEDIA_MANAGER_MEDIA_ROOT"):
             load_settings(self.root / "missing.env", environ={})
