@@ -10,12 +10,14 @@ from .env import load_env
 REPOSITORY = Path(__file__).resolve().parents[1]
 PREFIX = "POCKET_MEDIA_MANAGER_"
 DEFAULT_SUPPORTED_EXTENSIONS = frozenset({".mp4", ".mkv", ".mov", ".avi", ".webm", ".ts"})
-METADATA_FOLDER = ".pocket-media-manager"
+DATA_ROOT = REPOSITORY / "data"
 
 
 @dataclass(frozen=True, slots=True)
 class Settings:
     media_root: Path
+    # Required, so a test or script can never open the real database by default.
+    data_root: Path
     host: str = "0.0.0.0"
     port: int = 8787
     public_base_url: str = "http://127.0.0.1:8787"
@@ -25,15 +27,12 @@ class Settings:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "media_root", Path(self.media_root).resolve())
+        object.__setattr__(self, "data_root", Path(self.data_root).resolve())
         object.__setattr__(self, "supported_extensions", frozenset(self.supported_extensions))
 
     @property
-    def metadata_root(self) -> Path:
-        return self.media_root / METADATA_FOLDER
-
-    @property
     def database_file(self) -> Path:
-        return self.metadata_root / "pocket-media.sqlite3"
+        return self.data_root / "pocket-media.sqlite3"
 
 
 def load_settings(
@@ -93,8 +92,6 @@ def load_settings(
         raise ValueError(
             "POCKET_MEDIA_MANAGER_STREAM_FOLDER must name a folder inside the media directory."
         )
-    if stream_root.is_relative_to(root / METADATA_FOLDER):
-        raise ValueError("POCKET_MEDIA_MANAGER_STREAM_FOLDER cannot be the metadata folder.")
     raw_extensions = value("SUPPORTED_EXTENSIONS", ",".join(sorted(DEFAULT_SUPPORTED_EXTENSIONS)))
     extensions = frozenset(
         "." + item.strip().lower().lstrip(".") for item in raw_extensions.split(",") if item.strip()
@@ -104,5 +101,12 @@ def load_settings(
             "POCKET_MEDIA_MANAGER_SUPPORTED_EXTENSIONS must list extensions such as .mp4,.mkv."
         )
     return Settings(
-        root, host, port, public_url, stream_folder, extensions, value("MPV_PATH", "mpv") or "mpv"
+        root,
+        DATA_ROOT,
+        host,
+        port,
+        public_url,
+        stream_folder,
+        extensions,
+        value("MPV_PATH", "mpv") or "mpv",
     )

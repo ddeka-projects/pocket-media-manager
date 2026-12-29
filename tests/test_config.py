@@ -2,7 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from pocket_media_manager.config import load_settings
+from pocket_media_manager.config import REPOSITORY, load_settings
 
 
 class ConfigurationTests(unittest.TestCase):
@@ -21,6 +21,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(settings.port, 8899)
         self.assertEqual(settings.public_base_url, "http://127.0.0.1:8899")
         self.assertEqual(settings.media_root, self.root.resolve())
+        self.assertEqual(settings.database_file, REPOSITORY / "data" / "pocket-media.sqlite3")
         with self.assertRaises(AttributeError):
             settings.port = 1
         self.assertIsInstance(settings.supported_extensions, frozenset)
@@ -39,7 +40,6 @@ class ConfigurationTests(unittest.TestCase):
             ("PUBLIC_BASE_URL", "http://example/path"),
             ("PUBLIC_BASE_URL", "http://example:99999"),
             ("STREAM_FOLDER", ".."),
-            ("STREAM_FOLDER", ".pocket-media-manager"),
             ("SUPPORTED_EXTENSIONS", ".mp4,../"),
             ("HOST", ""),
             ("MEDIA_ROOT", "relative/path"),

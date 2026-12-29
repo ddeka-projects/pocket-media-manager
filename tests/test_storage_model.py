@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from pocket_media_manager.config import Settings
+from pocket_media_manager.process_lock import ProcessLock
 from pocket_media_manager.recommender import recent_boost
 from pocket_media_manager.storage import (
     Conflict,
@@ -28,7 +29,8 @@ class StorageModelTests(unittest.TestCase):
         self.temporary = TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name).resolve()
-        self.database = Database(Settings(self.root))
+        self.data = Path(self.enterContext(TemporaryDirectory()))
+        self.database = Database(Settings(self.root, self.data))
         self.database.initialize()
 
     def add_file(self, name="Anime/日本語 #50% 'edit'.mp4"):
@@ -274,7 +276,7 @@ class StorageModelTests(unittest.TestCase):
         with self.database.connect() as conn:
             for table in ("media", "encounters", "settings"):
                 self.assertEqual(0, conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
-        backups = list((self.database.settings.metadata_root / "backups").glob("*.sqlite3"))
+        backups = list((self.data / "backups").glob("*.sqlite3"))
         self.assertEqual(1, len(backups))
         with closing(sqlite3.connect(backups[0])) as conn:
             self.assertEqual(1, conn.execute("SELECT less_often_count FROM media").fetchone()[0])
@@ -284,6 +286,47 @@ class StorageModelTests(unittest.TestCase):
         self.assertTrue((self.root / name).is_file())
         self.assertEqual({"player": "vlc", "folders": []}, self.database.preferences())
         self.assertEqual([], self.database.media_rows())
+
+    def previous_data(self):
+        """Leave a used database and snapshot where earlier versions kept them."""
+        previous = self.root / ".pocket-media-manager"
+        name = self.add_file()
+        database = Database(Settings(self.root, previous))
+        database.initialize()
+        database.scan_catalog()
+        encounter = database.create_encounter(name, "/")
+        database.submit_feedback(encounter["id"], "less_often")
+        database.backup()
+        fresh = Path(self.enterContext(TemporaryDirectory()))
+        return name, previous, Database(Settings(self.root, fresh))
+
+    def test_previous_media_folder_data_is_imported_once_and_left_intact(self):
+        name, previous, database = self.previous_data()
+        before = sorted(path.relative_to(previous) for path in previous.rglob("*"))
+        with self.assertLogs("pocket_media_manager.storage", "INFO"):
+            database.initialize()
+        self.assertEqual(1, database.media(name)["less_often_count"])
+        self.assertEqual("less_often", database.latest_encounter()["feedback"])
+        copied = [path.name for path in (previous / "backups").iterdir()]
+        self.assertEqual(copied, [path.name for path in database.backup_folder.iterdir()])
+        self.assertEqual(before, sorted(path.relative_to(previous) for path in previous.rglob("*")))
+        # The new database is authoritative: a later start must not bring old data back.
+        database.reset_library()
+        database.initialize()
+        self.assertEqual([], database.media_rows())
+
+    def test_interrupted_or_unsafe_import_creates_no_empty_database(self):
+        name, _, database = self.previous_data()
+        with ProcessLock(self.root), self.assertRaises(RuntimeError):
+            database.initialize()
+        self.assertFalse(database.path.exists())
+        with patch("pocket_media_manager.storage.os.replace", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                database.initialize()
+        self.assertFalse(database.path.exists())
+        self.assertEqual([], list(database.settings.data_root.glob("*.tmp")))
+        database.initialize()
+        self.assertEqual(1, database.media(name)["less_often_count"])
 
     def test_paths_preserve_valid_windows_names_and_reject_outside_paths(self):
         self.assertEqual(

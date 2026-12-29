@@ -32,7 +32,8 @@ class AppTests(unittest.TestCase):
         (self.root / "folder" / "clip.mp4").write_bytes(b"test video bytes")
         (self.root / "_stream").mkdir()
         (self.root / "_stream" / "episode.mp4").write_bytes(b"episode bytes")
-        self.settings = Settings(self.root, public_base_url=ORIGIN)
+        self.data = Path(self.enterContext(TemporaryDirectory()))
+        self.settings = Settings(self.root, self.data, public_base_url=ORIGIN)
 
     @contextmanager
     def client(self, *, scan=False):
@@ -275,7 +276,7 @@ class AppTests(unittest.TestCase):
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM media").fetchone()[0], 0)
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM encounters").fetchone()[0], 0)
             self.assertTrue(unseen.exists())
-            self.assertTrue(list((self.settings.metadata_root / "backups").glob("*.sqlite3")))
+            self.assertTrue(list((self.data / "backups").glob("*.sqlite3")))
 
     def test_reset_library_clears_all_tables_and_restores_defaults_lazily(self):
         with self.client(scan=True) as client:
@@ -294,7 +295,7 @@ class AppTests(unittest.TestCase):
                     self.assertEqual(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
             self.assertTrue((self.root / "folder" / "clip.mp4").exists())
             self.assertTrue((self.root / "_stream" / "episode.mp4").exists())
-            self.assertTrue(list((self.settings.metadata_root / "backups").glob("*.sqlite3")))
+            self.assertTrue(list((self.data / "backups").glob("*.sqlite3")))
             home = client.get("/", headers=owner).text
             self.assertEqual(database.preferences(), {"player": "vlc", "folders": []})
             self.assertNotIn('href="/reset"', home)

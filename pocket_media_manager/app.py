@@ -43,7 +43,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(application: FastAPI):
         configure_logging(root=REPOSITORY)
         configuration = settings or load_settings()
-        process_lock = ProcessLock(configuration.media_root)
+        process_lock = ProcessLock(configuration.data_root)
         process_lock.acquire()
         backup_task = None
         try:

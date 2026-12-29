@@ -14,7 +14,8 @@ class ConnectionLifecycleTests(unittest.TestCase):
     def setUp(self):
         self.temporary = TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.database = Database(Settings(Path(self.temporary.name)))
+        self.data = Path(self.enterContext(TemporaryDirectory()))
+        self.database = Database(Settings(Path(self.temporary.name), self.data))
         self.database.initialize()
         self.connections = []
         self.fail_setup = False

@@ -103,7 +103,7 @@ def _relative_folder(request: Request, value: str | None, stream: bool = False) 
     )
     relative = normalize_relative_path(value) if value else ""
     target = (root / relative).resolve()
-    if not target.is_relative_to(root) or target.is_relative_to(settings.metadata_root):
+    if not target.is_relative_to(root):
         raise ValueError("Folder path is not allowed")
     if not stream and target.is_relative_to(
         (settings.media_root / settings.stream_folder).resolve()

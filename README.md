@@ -64,7 +64,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\remove-startup-task.ps1 -Remo
 Removal retains media, database, and feedback. Foreground troubleshooting uses
 `scripts\run-server.ps1`; development uses `scripts\run-dev.ps1`, optionally
 with `-Reload`. Stop the scheduled server first. A lifetime guard rejects
-another server using the same media directory, including on a different port.
+another server using the same data folder, including on a different port.
 
 ## Everyday use
 
@@ -123,13 +123,20 @@ does not save playback positions; iPhone VLC resume still needs a device check.
 
 This version uses a fresh schema with no migration from the former database.
 If upgrading from schema 2, stop the server and remove or move aside the old
-`.pocket-media-manager` directory, then restart and run Scan Library. This does
-not require changing your media files. [Storage details](docs/usage.md#storage-and-backups).
+`.pocket-media-manager` directory in your media directory, then restart and run
+Scan Library. This does not require changing your media files. [Storage details](docs/usage.md#storage-and-backups).
 
-SQLite and the latest seven verified backup snapshots live inside
-`POCKET_MEDIA_MANAGER_MEDIA_ROOT\.pocket-media-manager`. Keep that directory
-with its journal files when backing up stopped app data. Your media stays in
-its existing folders. [Storage and restore details](docs/usage.md#storage-and-backups).
+SQLite and the latest seven verified backup snapshots live in this repository's
+`data\` folder, which Git ignores. Nothing is written to your media directory.
+Because Git does not track it, deleting the checkout or running `git clean -x`
+**permanently deletes your favorites, history, and backups**; copy `data\`
+elsewhere first. Keep the whole folder, journal files included, when backing up
+stopped app data.
+
+Earlier versions kept this data in `.pocket-media-manager` inside the media
+directory. The first start after updating copies it into `data\` and leaves the
+old folder untouched. Once your library looks right, delete the old folder.
+[Storage and restore details](docs/usage.md#storage-and-backups).
 
 Startup and runtime logs are in repository-level `logs\server.log`, rotated
 at 5 MiB with three previous files. `/health` reports readiness after database

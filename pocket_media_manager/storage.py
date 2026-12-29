@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
+import shutil
 import sqlite3
 import stat
 import time
@@ -13,7 +15,9 @@ from threading import RLock
 from typing import Any, Iterator
 
 from .config import Settings
+from .process_lock import ProcessLock
 
+logger = logging.getLogger(__name__)
 
 FEEDBACK = {
     "enjoyed": "Enjoyed it",
@@ -24,6 +28,8 @@ FEEDBACK = {
 }
 OTHER_FEEDBACK = {"remake": "Remake", "fix": "Fix", "trim": "Trim"}
 SCHEMA_VERSION = 3
+# Former location inside the media directory; see Database._import_previous_data.
+PREVIOUS_DATA_FOLDER = ".pocket-media-manager"
 
 
 def now_iso() -> str:
@@ -79,19 +85,21 @@ class Database:
     def __init__(self, settings: Settings):
         self.settings = settings
         self.path = settings.database_file
+        self.backup_folder = settings.data_root / "backups"
         self.scan_lock = RLock()
 
     def initialize(self) -> None:
         self._require_root()
-        self.settings.metadata_root.mkdir(exist_ok=True)
-        (self.settings.metadata_root / "backups").mkdir(exist_ok=True)
+        self.settings.data_root.mkdir(exist_ok=True)
+        self.backup_folder.mkdir(exist_ok=True)
+        self._import_previous_data()
         with closing(sqlite3.connect(self.path)) as conn:
             version = conn.execute("PRAGMA user_version").fetchone()[0]
             if version not in (0, SCHEMA_VERSION):
                 raise ValueError(
                     f"Database version {version} is not supported by this build. "
                     "This build requires a fresh database; no migration is provided. "
-                    f"Stop the server and move {self.settings.metadata_root} aside, "
+                    f"Stop the server and move {self.settings.data_root} aside, "
                     "then start again and use Scan Library. Media files are unchanged."
                 )
             if (
@@ -136,6 +144,36 @@ class Database:
                 COMMIT;
                 """
             )
+
+    def _import_previous_data(self) -> None:
+        """Copy data once from its former media-directory folder, leaving that intact."""
+        previous = self.settings.media_root / PREVIOUS_DATA_FOLDER
+        source = previous / self.path.name
+        if self.path.exists() or not source.is_file():
+            return
+        # Older builds lock the media directory. Never copy while one is still saving.
+        with ProcessLock(self.settings.media_root):
+            for snapshot in (previous / "backups").glob("backup-*.sqlite3"):
+                shutil.copy2(snapshot, self.backup_folder / snapshot.name)
+            # Publish the database last, so an interrupted import simply runs again.
+            with closing(sqlite3.connect(source.as_uri() + "?mode=rw", uri=True)) as conn:
+                self._write_snapshot(conn, self.path)
+        logger.info("Imported the library database from %s; that folder is now unused", previous)
+
+    @staticmethod
+    def _write_snapshot(conn: sqlite3.Connection, target: Path) -> None:
+        """Publish a verified copy atomically, or leave nothing behind."""
+        temporary = target.with_suffix(".sqlite3.tmp")
+        try:
+            with closing(sqlite3.connect(temporary)) as destination:
+                conn.backup(destination)
+                if destination.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    raise sqlite3.DatabaseError("The database snapshot failed its integrity check")
+            with temporary.open("r+b") as snapshot:
+                os.fsync(snapshot.fileno())
+            os.replace(temporary, target)
+        finally:
+            temporary.unlink(missing_ok=True)
 
     @contextmanager
     def connect(self, write: bool = False) -> Iterator[sqlite3.Connection]:
@@ -236,9 +274,7 @@ class Database:
                 folders[:] = [
                     name
                     for name in folders
-                    if not _is_link((parent / name).lstat())
-                    and (parent / name) != self.settings.metadata_root
-                    and (parent / name) != stream_root
+                    if not _is_link((parent / name).lstat()) and (parent / name) != stream_root
                 ]
                 for name in filenames:
                     path = parent / name
@@ -340,10 +376,8 @@ class Database:
         root = self.settings.media_root
         path = root / normalize_relative_path(media_path)
         resolved = path.resolve()
-        if (
-            not resolved.is_relative_to(root)
-            or resolved.is_relative_to(self.settings.metadata_root)
-            or resolved.is_relative_to((root / self.settings.stream_folder).resolve())
+        if not resolved.is_relative_to(root) or resolved.is_relative_to(
+            (root / self.settings.stream_folder).resolve()
         ):
             raise ValueError("Media path is not allowed")
         # Do not start following links or Windows junctions after cataloguing.
@@ -603,26 +637,13 @@ class Database:
             with self.connect() as conn:
                 if daily and self._setting(conn, "last_backup_date") == today:
                     return None
-                folder = self.settings.metadata_root / "backups"
-                target = folder / (
+                target = self.backup_folder / (
                     "backup-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ") + ".sqlite3"
                 )
-                temporary = target.with_suffix(".sqlite3.tmp")
-                try:
-                    with closing(sqlite3.connect(temporary)) as destination:
-                        conn.backup(destination)
-                        if destination.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                            raise sqlite3.DatabaseError(
-                                "The database snapshot failed its integrity check"
-                            )
-                    with temporary.open("r+b") as snapshot:
-                        os.fsync(snapshot.fileno())
-                    os.replace(temporary, target)
-                finally:
-                    temporary.unlink(missing_ok=True)
+                self._write_snapshot(conn, target)
             with self.connect(write=True) as conn:
                 self._save_setting(conn, "last_backup_date", today)
-            for old in sorted(folder.glob("backup-*.sqlite3"))[:-7]:
+            for old in sorted(self.backup_folder.glob("backup-*.sqlite3"))[:-7]:
                 if old.is_file() and not old.is_symlink():
                     old.unlink()
             return target

@@ -198,7 +198,7 @@ A full scan runs only when you choose **Scan Library**, a primary Home action
 above Maintenance. It inserts new paths, marks missing paths unavailable, and
 restores availability when a file returns. Startup, ordinary browsing, and
 recommendations use the stored catalog. There is no continuous file watcher.
-Metadata and Stream folders and symlinks are excluded from recommendations.
+The Stream folder and symlinks are excluded from recommendations.
 Failed or partial scans preserve the previous catalog rather than marking
 unreadable files missing.
 
@@ -232,21 +232,38 @@ both save a verified database backup before changing data.
 
 ## Storage and backups
 
-Generated metadata stays in:
+App data stays in the repository, and Git ignores it:
 
 ```text
-<media root>\.pocket-media-manager\
+<repository>\data\
   pocket-media.sqlite3
   backups\
 ```
+
+The app writes nothing to the media directory. Since Git does not track `data`,
+deleting the checkout or running `git clean -x` permanently removes the
+database and every backup. Copy the folder somewhere else before doing either,
+and take it with you when replacing a checkout. Open the database only on the
+Windows PC while the server runs, not over the network share.
+
+Earlier versions used `<media root>\.pocket-media-manager`. When `data` has no
+database, startup copies the old one and its backups across, checks the copy,
+and leaves the old folder untouched. If an older server is still running,
+startup stops with an error instead. After checking your favorites and history,
+delete the old folder: if it stays and you later remove `data`, the next start
+imports the old records again.
+
+The catalog belongs to one media directory. After pointing
+`POCKET_MEDIA_MANAGER_MEDIA_ROOT` somewhere else, run Scan Library; clips that
+are not there become unavailable but keep their records until Clean Up.
 
 SQLite manages journal/WAL files alongside the database. This version uses
 schema 3 and intentionally provides no migration from older schemas.
 Unsupported versions and damaged databases produce errors rather than an empty
 replacement. To start fresh after upgrading, stop the server, move aside or
-remove the old `.pocket-media-manager` directory, and start the server again.
-It creates the new database; choose Scan Library to populate it. Existing
-records are not imported. Media files are never modified by this app.
+remove the `data` folder and any old `.pocket-media-manager` folder, and start
+the server again. It creates the new database; choose Scan Library to populate
+it. Media files are never modified by this app.
 
 | Table | Stored data |
 | --- | --- |
@@ -266,9 +283,9 @@ automatic snapshot per UTC day. The latest seven generated snapshots are kept,
 including snapshots saved before cleanup/reset. Failed snapshots are not
 published or marked complete.
 
-To restore, stop the task first. Preserve the entire current metadata directory
+To restore, stop the task first. Preserve the entire current `data` folder
 under another name, including any WAL files. Create a fresh
-`.pocket-media-manager` folder and copy a verified backup there as
+`data` folder and copy a verified backup there as
 `pocket-media.sqlite3`. The backup must use schema 3. Start the task; it recreates
 the backups directory and uses the restored catalog without scanning. Run Scan
 Library when you want to reconcile it with the files currently on disk. Keep
@@ -276,7 +293,7 @@ the preserved directory until you verify recovery.
 
 Application logs are separate: repository `logs/server.log`, with a 5 MiB
 limit and three rotated copies. They include startup failures and player-launch
-errors. The media directory is the data to preserve when replacing a checkout.
+errors.
 
 ## API
 

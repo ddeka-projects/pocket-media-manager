@@ -19,7 +19,7 @@ launches players, and commits feedback to SQLite.
 | `storage.py` | SQLite transactions, scans, verification, and backups. |
 | `recommender.py` | Recommendation eligibility, weights, and the share of picks for recent files. |
 | `controller.py` | Explicit per-page control with no expiry. |
-| `process_lock.py` | OS-released lifetime guard for the app's media directory. |
+| `process_lock.py` | OS-released lifetime guard for the app's data folder. |
 | `logging_setup.py`, `errors.py` | Bounded logs and consistent request errors. |
 | `scripts/` | PowerShell setup, foreground/background launch, tasks, and restart. |
 | `tests/` | Maintained behavior and operating-convention tests. |
@@ -46,7 +46,7 @@ even when configured on a different port.
 
 The database uses schema 3 with three tables: `media`, `encounters`, and
 `settings`. Older schemas are rejected; there is no migration. Start a fresh
-metadata directory when upgrading from an older version.
+data folder when upgrading from an older version.
 
 `media.relative_path` is the primary key, using a consistent Windows path
 representation and forward separators while retaining valid filenames. A
@@ -84,6 +84,14 @@ The settings table holds one player choice (initially VLC), one folder
 selection (initially empty), and automatic-backup bookkeeping. It does not
 identify browsers or duplicate the pending encounter.
 
+The database and its snapshots live in the repository's gitignored `data/`
+folder, so the media directory holds only media. If `data/` has no database but
+the media directory has the former `.pocket-media-manager` one, startup imports
+a verified copy with its snapshots. It holds the older builds' media-directory
+lock while copying, publishes the database last, and leaves the source intact.
+`Database._import_previous_data` can be removed once that import has run.
+`Settings.data_root` has no default, which keeps tests away from real data.
+
 Startup initializes storage and backups without scanning. Scan Library walks
 the media tree explicitly and publishes catalog availability only after a
 successful full scan. Clean Up checks only stored available paths, then offers
@@ -96,7 +104,7 @@ media-root relative path: `/media/{relative_path}`. The same endpoint serves
 Stream files without cataloguing them. There is no random-token registry or
 stored URL; links stay stable across app restarts while origin and path stay
 the same. mpv opens the local Windows path. File-serving checks still restrict
-access to allowed media inside the root and exclude metadata and linked paths.
+access to supported media types inside the root and exclude linked paths.
 The app stores no playback positions and does not infer viewing completion.
 
 ## Interface conventions
@@ -134,7 +142,7 @@ startup with a logged explanation. Old unprefixed variable names are not used.
 | `POCKET_MEDIA_MANAGER_HOST` | Listener address, `0.0.0.0`. |
 | `POCKET_MEDIA_MANAGER_PORT` | TCP port, `8787`. |
 | `POCKET_MEDIA_MANAGER_PUBLIC_BASE_URL` | LAN HTTP(S) origin used by VLC; defaults to loopback and the configured port. |
-| `POCKET_MEDIA_MANAGER_STREAM_FOLDER` | Folder inside the media root, `_stream`; cannot be metadata. |
+| `POCKET_MEDIA_MANAGER_STREAM_FOLDER` | Folder inside the media root, `_stream`. |
 | `POCKET_MEDIA_MANAGER_SUPPORTED_EXTENSIONS` | `.mp4,.mkv,.mov,.avi,.webm,.ts`. |
 | `POCKET_MEDIA_MANAGER_MPV_PATH` | mpv executable name or path, `mpv`. |
 

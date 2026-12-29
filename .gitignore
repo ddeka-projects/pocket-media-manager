@@ -5,5 +5,5 @@ __pycache__/
 .env
 _mpv_prefs.json
 .tmp/
-.pocket-media-manager/
+/data/
 logs/

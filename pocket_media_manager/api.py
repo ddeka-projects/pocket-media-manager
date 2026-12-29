@@ -275,7 +275,7 @@ def stream_play(request: Request, path: str = Form(...)) -> dict:
     if target.suffix.lower() not in settings.supported_extensions:
         raise ValueError("Stream file not found or unsupported")
     with _db(request).idle():
-        stream, _ = open_media(settings.media_root, settings.metadata_root, target)
+        stream, _ = open_media(settings.media_root, target)
         stream.close()
         if request.state.preferences["player"] == "mpv":
             _launch_mpv(settings, target)
@@ -294,7 +294,7 @@ def stream_media(request: Request, relative_path: str):
     path = settings.media_root / relative
     if path.suffix.lower() not in settings.supported_extensions:
         raise HTTPException(404, "Media file unavailable")
-    return media_response(settings.media_root, settings.metadata_root, path, request)
+    return media_response(settings.media_root, path, request)
 
 
 @router.post("/encounters/{encounter_id}/play", response_class=HTMLResponse)

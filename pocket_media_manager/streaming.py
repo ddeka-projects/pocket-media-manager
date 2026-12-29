@@ -34,14 +34,12 @@ class OpenFileResponse(StreamingResponse):
             self.stream.close()
 
 
-def open_media(root, metadata_root, path):
+def open_media(root, path):
     """Validate the media path and own its file handle before sending headers."""
-    root, metadata_root, path = Path(root), Path(metadata_root), Path(path)
+    root, path = Path(root), Path(path)
     stream = None
     try:
         relative = path.relative_to(root)
-        if path.is_relative_to(metadata_root):
-            raise ValueError("metadata is not media")
         before = path.lstat()
         for component in (root, *(root / parent for parent in reversed(relative.parents)), path):
             info = component.lstat()
@@ -56,7 +54,7 @@ def open_media(root, metadata_root, path):
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or not os.path.samestat(before, info):
             raise ValueError("media changed before opening")
-        if not path.resolve().is_relative_to(root) or path.resolve().is_relative_to(metadata_root):
+        if not path.resolve().is_relative_to(root):
             raise ValueError("media moved outside the library")
         return stream, info
     except (OSError, ValueError):
@@ -65,8 +63,8 @@ def open_media(root, metadata_root, path):
         raise AppError("Media file unavailable.", 404, "unavailable") from None
 
 
-def media_response(root, metadata_root, path, request):
-    stream, info = open_media(root, metadata_root, path)
+def media_response(root, path, request):
+    stream, info = open_media(root, path)
     size = info.st_size
     etag = f'"{info.st_dev:x}-{info.st_ino:x}-{info.st_size:x}-{info.st_mtime_ns:x}"'
     modified = formatdate(info.st_mtime, usegmt=True)

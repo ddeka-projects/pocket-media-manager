@@ -68,10 +68,10 @@ class RecommendationTests(unittest.TestCase):
             pick_weighted([self.candidate(not_for_me=True)], self.now)
 
     def test_stored_selection_and_response_times_drive_the_correct_calculations(self):
-        with TemporaryDirectory() as folder:
+        with TemporaryDirectory() as folder, TemporaryDirectory() as data:
             root = Path(folder)
             (root / "clip.mp4").write_bytes(b"media")
-            database = Database(Settings(root))
+            database = Database(Settings(root, Path(data)))
             database.initialize()
             database.scan_catalog()
             selected = self.now - timedelta(hours=96)

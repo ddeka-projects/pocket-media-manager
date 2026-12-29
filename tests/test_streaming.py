@@ -26,7 +26,8 @@ class StreamingTests(unittest.TestCase):
         self.root = Path(self.temporary.name).resolve()
         self.path = self.root / "sample.mp4"
         self.path.write_bytes(b"0123456789")
-        self.settings = Settings(self.root)
+        self.data = Path(self.enterContext(TemporaryDirectory()))
+        self.settings = Settings(self.root, self.data)
         self.client = TestClient(
             create_app(self.settings), base_url="http://127.0.0.1:8787", client=("127.0.0.1", 50000)
         )
@@ -113,13 +114,12 @@ class StreamingTests(unittest.TestCase):
         linked = self.root / "linked"
         linked.symlink_to(folder, target_is_directory=True)
         self.assertEqual(self.client.get("/media/linked/clip.mp4").status_code, 404)
-        metadata = self.settings.database_file
-        self.assertEqual(
-            self.client.get("/media/" + metadata.relative_to(self.root).as_posix()).status_code, 404
-        )
 
     def test_paths_outside_media_and_unsupported_files_are_not_served(self):
         (self.root / "notes.txt").write_bytes(b"private notes")
+        leftover = self.root / ".pocket-media-manager" / "pocket-media.sqlite3"
+        leftover.parent.mkdir()
+        leftover.write_bytes(b"former database")
         for path in (
             "/media/notes.txt",
             "/media/.pocket-media-manager/pocket-media.sqlite3",
@@ -198,9 +198,7 @@ class StreamingTests(unittest.TestCase):
             stream = io.BytesIO(b"0123456789")
             request = Request({"type": "http", "method": method, "headers": headers})
             with patch("pocket_media_manager.streaming.open_media", return_value=(stream, info)):
-                response = media_response(
-                    self.root, self.settings.metadata_root, self.path, request
-                )
+                response = media_response(self.root, self.path, request)
             self.assertEqual(response.status_code, expected)
             self.assertTrue(stream.closed)
 
@@ -220,9 +218,7 @@ class StreamingTests(unittest.TestCase):
             stream = io.BytesIO(content)
             request = Request({"type": "http", "method": "GET", "headers": []})
             with patch("pocket_media_manager.streaming.open_media", return_value=(stream, info)):
-                response = media_response(
-                    self.root, self.settings.metadata_root, self.path, request
-                )
+                response = media_response(self.root, self.path, request)
             with self.assertRaises(Exception):
                 asyncio.run(deliver(response, disconnect))
             self.assertTrue(stream.closed)
