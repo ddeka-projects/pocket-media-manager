@@ -73,7 +73,7 @@ class RecommendationTests(unittest.TestCase):
             (root / "clip.mp4").write_bytes(b"media")
             database = Database(Settings(root, Path(data)))
             database.initialize()
-            database.scan_catalog()
+            database.refresh_library()
             selected = self.now - timedelta(hours=96)
             enjoyed = self.now - timedelta(hours=12)
             with patch("pocket_media_manager.storage.now_iso", return_value=selected.isoformat()):

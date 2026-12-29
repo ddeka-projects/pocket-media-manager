@@ -21,6 +21,18 @@ async function checks() {
   const foreign = calls.at(-1)[0];
   assert(!foreign.headers.get("X-Page-Id") && !foreign.headers.get("X-Controller-Token"), "External requests receive no controller identity or token");
 
+  globalThis.FormData = class {};
+  const refresh = Object.assign(button("busyLabel", "Refreshing…"), { textContent: "Refresh Library" });
+  let failRefresh;
+  transport = () => new Promise((_resolve, reject) => { failRefresh = () => reject(new Error("offline")); });
+  const refreshing = document.listeners.submit[0]({ target: { action: "/library/refresh", method: "post" }, submitter: refresh, preventDefault() {} });
+  await tickUntil(() => failRefresh);
+  assert(refresh.disabled && refresh.textContent === "Refreshing…", "A slow action shows progress on its button");
+  failRefresh();
+  await refreshing;
+  assert(!refresh.disabled && refresh.textContent === "Refresh Library", "A failed action makes its button usable again");
+  alerts.length = 0;
+
   let resolveBody;
   const body = new Promise((resolve) => { resolveBody = resolve; });
   let bodyRequested = false;

@@ -92,8 +92,11 @@ share of picks, rather than a larger weight, keeps the effect predictable
 whatever the library size. The window, share, boost, and cooldown lengths are
 constants at the top of `recommender.py`.
 
-Startup initializes storage without scanning. A scan publishes availability only
-after walking the whole tree successfully. Clean Up checks only stored paths.
+Startup initializes storage without scanning. A refresh walks the whole tree
+before changing anything, then adds and deletes records in one transaction;
+encounters are deleted with their media record. Above `CONFIRM_REMOVAL_SHARE` it
+saves nothing until confirmed. `available` becomes 0 only when a picked file turns
+out to be missing, which hides it until the next refresh.
 Backups use SQLite's backup API, pass an integrity check, and are published
 atomically; checks run at startup and hourly. Home decides which actions to show
 from table emptiness, not eligibility or task counts.

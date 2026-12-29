@@ -68,7 +68,7 @@ another server using the same data folder, including on a different port.
 
 ## Everyday use
 
-On first use, choose **Scan Library**; startup does not scan. Then use
+On first use, choose **Refresh Library**; startup does not scan. Then use
 **Recommend**, **Recommend with Selections**, **Explore**, or **Stream**, and
 answer the feedback screen before choosing the next clip. One page controls the
 app at a time; another tab or device shows **Take Control**.

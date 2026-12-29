@@ -41,7 +41,10 @@ async def _daily_backups(database: Database) -> None:
 def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI):
-        configure_logging(root=REPOSITORY)
+        if settings is None:
+            # A reload worker starts here. Otherwise main() has set up logging, and
+            # tests, which pass their own settings, must not write to the real log.
+            configure_logging(root=REPOSITORY)
         configuration = settings or load_settings()
         process_lock = ProcessLock(configuration.data_root)
         process_lock.acquire()
@@ -54,7 +57,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             application.state.controller = ControllerOwnership()
             application.state.operation_lock = asyncio.Lock()
             await run_in_threadpool(database.backup, daily=True)
-            logger.info("Library ready; use Scan Library to discover media")
+            logger.info("Library ready; use Refresh Library to discover media")
             backup_task = asyncio.create_task(_daily_backups(database))
             yield
         except Exception:

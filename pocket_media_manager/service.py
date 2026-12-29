@@ -90,7 +90,7 @@ def _recommend(request: Request, folders: list[str] | None = None) -> dict:
         )
     raise ValueError(
         "No eligible media files were found. Use Explore to restore clip preferences, "
-        "or Scan Library after adding files."
+        "or Refresh Library after adding files."
     )
 
 

@@ -26,6 +26,7 @@ from .presentation import (
     _media_label,
     _select_all_row,
     _feedback_page,
+    _refresh_page,
     _explore_section,
     _explore_folder,
     _explore_file,
@@ -71,13 +72,13 @@ def web_manifest() -> dict:
 def home(request: Request):
     player = request.state.preferences["player"]
     selected = len(request.state.preferences["folders"])
-    library = _db(request).library_state()
+    has_media = _db(request).has_media()
     body = '<h1>Pocket Media Manager</h1><div class="player-toggle">'
     for value, label in (("vlc", "VLC (Phone)"), ("mpv", "mpv (PC)")):
         body += f'<button type="button" class="{"active" if player == value else ""}" data-player="{value}">{label}</button>'
     # app.js keeps the hidden player input in step with the switch above.
     body += '</div><div class="home-cards">'
-    if library["has_media"]:
+    if has_media:
         body += f"""<form method="post" action="/recommend">
 <input type="hidden" name="player" value="{escape(player, quote=True)}">
 <button class="explore-card home-hero">{SHUFFLE_ICON}
@@ -98,16 +99,17 @@ def home(request: Request):
         )
     body += _home_card("/stream", STREAM_ICON, "Stream", "Play files from the Stream folder")
     body += "</div>" + _form(
-        "/library/scan", "Scan Library", kind="" if library["has_media"] else "primary"
+        "/library/refresh",
+        "Refresh Library",
+        kind="" if has_media else "primary",
+        busy="Refreshing…",
     )
-    body += '<h2 class="section-label">Maintenance</h2><div class="maintenance">'
-    if library["has_media"] or library["has_encounters"]:
+    if has_media:
+        body += '<h2 class="section-label">Maintenance</h2><div class="maintenance">'
         body += _link("/reset", "Reset Library", "compact")
-    body += _form("/cleanup/check", "Clean Up", kind="compact")
-    if library["has_media"]:
-        body += _link("/feedback/addressed", "Address Other Feedback", "compact maintenance-wide")
+        body += _link("/feedback/addressed", "Address Other Feedback", "compact") + "</div>"
     settings = _settings(request)
-    body += f"""</div><dl class="locations">
+    body += f"""<dl class="locations">
 <dt>Library</dt><dd>{escape(str(settings.media_root))}</dd>
 <dt>Stream</dt><dd>{escape(str(settings.media_root / settings.stream_folder))}</dd></dl>"""
     return _page("Pocket Media Manager", body)
@@ -118,10 +120,16 @@ def remember_player(request: Request, player: str = Form(...)) -> dict:
     return {"player": _remember_player(request, player)}
 
 
-@router.post("/library/scan")
-def scan_library(request: Request):
-    _db(request).scan_catalog()
+@router.post("/library/refresh", response_class=HTMLResponse)
+def refresh_library(request: Request, confirmed: bool = Form(False)):
+    result = _db(request).refresh_library(confirmed)
     _db(request).backup(daily=True)
+    return _refresh_page(result)
+
+
+@router.get("/library/refresh")
+def leave_refresh_results():
+    # Reloading or going back to the results must not refresh again.
     return RedirectResponse("/", 303)
 
 
@@ -149,7 +157,7 @@ def select_folders(request: Request):
         body += _select_folder(folder, clips[folder], folder in selected)
     body += "</form>" + _form("/select/cancel", "Cancel and Clear Selections", kind="quiet")
     if not folders:
-        body += "<p>No eligible folders found. Scan Library after adding media.</p>"
+        body += "<p>No eligible folders found. Refresh Library after adding media.</p>"
     return _page("Select Folders", body)
 
 
@@ -203,7 +211,7 @@ def explore(request: Request, path: str | None = None):
     if files:
         body += _explore_section("clips", "Clips", [_explore_file(row) for row in files])
     if not folders and not files:
-        body += "<p>No eligible media here. Scan Library after adding files.</p>"
+        body += "<p>No eligible media here. Refresh Library after adding files.</p>"
     return _page("Explore", body)
 
 
@@ -371,43 +379,11 @@ def submit_feedback(request: Request, feedback: str, encounter_id: str = Form(..
     return RedirectResponse(encounter["return_path"], 303)
 
 
-@router.get("/cleanup", response_class=HTMLResponse)
-def cleanup_page(request: Request):
-    rows = _db(request).media_rows(include_blocked=True, unavailable=True)
-    body = "<h1>Clean Up</h1><p>Delete selected unavailable records, their preferences, maintenance flags, and encounter history. Media files are never deleted. A database backup is saved first.</p>"
-    body += '<div class="toolbar">'
-    if rows:
-        body += '<button class="primary" form="cleanup-form">Clean Selected Records</button>'
-    body += _link("/", "Cancel", "pill") + "</div>"
-    if rows:
-        body += _select_all_row()
-    body += '<form id="cleanup-form" method="post" action="/cleanup" class="stack">'
-    for row in rows:
-        label = _media_label(row["relative_path"])
-        body += f'<label class="check"><input type="checkbox" name="media_paths" value="{escape(row["relative_path"], quote=True)}">{label}</label>'
-    body += "</form>"
-    if not rows:
-        body += "<p>No unavailable records.</p>"
-    return _page("Clean Up", body)
-
-
-@router.post("/cleanup/check")
-def check_cleanup(request: Request):
-    _db(request).check_available_paths()
-    return RedirectResponse("/cleanup", 303)
-
-
-@router.post("/cleanup")
-def cleanup_records(request: Request, media_paths: list[str] = Form(default=[])):
-    _db(request).cleanup(media_paths)
-    return RedirectResponse("/", 303)
-
-
 @router.get("/reset", response_class=HTMLResponse)
 def reset_page():
     return _page(
         "Reset Library",
-        "<h1>Reset Library?</h1><p>This permanently clears the entire library database: catalog records, all preferences, maintenance flags, encounter history, and saved player and folder settings. Media files and existing backups are kept. A database backup is saved first. Use Scan Library afterward to rebuild the catalog.</p>"
+        "<h1>Reset Library?</h1><p>This permanently clears the entire library database: catalog records, all preferences, maintenance flags, encounter history, and saved player and folder settings. Media files and existing backups are kept. A database backup is saved first. Use Refresh Library afterward to rebuild the catalog.</p>"
         + _form("/reset", "Reset Library", kind="danger")
         + _link("/", "Cancel"),
     )

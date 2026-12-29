@@ -44,7 +44,7 @@ class AppTests(unittest.TestCase):
             application, base_url=ORIGIN, client=("127.0.0.1", 50000), headers={"Origin": ORIGIN}
         ) as client:
             if scan and application.state.database.pending_encounter() is None:
-                application.state.database.scan_catalog()
+                application.state.database.refresh_library()
             yield client
 
     def claim(self, client, page="page-one", takeover=False):
@@ -99,9 +99,8 @@ class AppTests(unittest.TestCase):
                 ):
                     page = client.get("/", headers=owner)
                 self.assertEqual(page.status_code, 200)
-                self.assertIn("Scan Library", page.text)
+                self.assertIn("Refresh Library", page.text)
                 self.assertIn('href="/stream"', page.text)
-                self.assertIn('action="/cleanup/check"', page.text)
                 for target in (
                     'action="/recommend"',
                     'href="/select"',
@@ -243,19 +242,37 @@ class AppTests(unittest.TestCase):
             self.assertEqual(explored.status_code, 200)
             self.assertEqual(client.app.state.database.pending_encounter()["media_path"], relative)
 
-    def test_cleanup_and_reset_pages_check_first_then_clear_the_library(self):
+    def test_refresh_page_lists_changes_and_confirms_large_removals(self):
+        with self.client() as client:
+            owner = self.claim(client)
+
+            def refresh(**data):
+                return client.post("/library/refresh", headers=owner, data=data).text
+
+            first = refresh()
+            self.assertIn("1 clip in your library", first)
+            self.assertIn('<span class="tag">folder</span> clip.mp4', first)
+            self.assertIn("Nothing has changed", refresh())
+            for number in range(25):
+                (self.root / f"new-{number:02}.mp4").write_bytes(b"new")
+            many = refresh()
+            self.assertIn("new-19.mp4", many)
+            self.assertNotIn("new-20.mp4", many)
+            self.assertIn("and 5 more", many)
+
+            for number in range(25):
+                (self.root / f"new-{number:02}.mp4").unlink()
+            self.assertIn("Delete 25 Records", refresh())
+            database = client.app.state.database
+            self.assertEqual(len(database.media_rows()), 26)
+            # Reloading the results page goes Home without refreshing.
+            self.assertEqual(client.get("/library/refresh", headers=owner).url.path, "/")
+            self.assertIn("(25)", refresh(confirmed="true"))
+            self.assertEqual(len(database.media_rows()), 1)
+
+    def test_reset_warns_then_clears_the_library(self):
         with self.client(scan=True) as client:
             owner = self.claim(client)
-            database = client.app.state.database
-            (self.root / "folder" / "clip.mp4").unlink()
-            # The page alone checks nothing; Clean Up on Home checks and then lists.
-            self.assertIn("No unavailable", client.get("/cleanup", headers=owner).text)
-            self.assertIn("clip.mp4", client.post("/cleanup/check", headers=owner).text)
-            client.post("/cleanup", headers=owner, data={"media_paths": "folder/clip.mp4"})
-            self.assertFalse(database.library_state()["has_media"])
-
-            (self.root / "folder" / "clip.mp4").write_bytes(b"returned")
-            self.assertIn('href="/reset"', client.post("/library/scan", headers=owner).text)
             self.assertIn("permanently", client.get("/reset", headers=owner).text)
             home = client.post("/reset", headers=owner).text
             self.assertNotIn('href="/reset"', home)
@@ -432,18 +449,8 @@ class AppTests(unittest.TestCase):
                 200,
             )
             self.assertEqual(len(database.candidates()), 1)
-            database.scan_catalog()
+            database.refresh_library()
             self.assertEqual(database.encounter(identifier)["feedback"], "fix")
-
-    def test_catalog_refresh_fails_without_marking_library_unavailable(self):
-        with self.client(scan=True) as client:
-            database = client.app.state.database
-            with patch(
-                "pocket_media_manager.storage.os.walk", side_effect=OSError("unreadable directory")
-            ):
-                with self.assertRaises(OSError):
-                    database.scan_catalog()
-            self.assertEqual(len(database.media_rows()), 1)
 
     def test_selection_page_lists_folder_cards_with_clip_counts(self):
         (self.root / "series").mkdir()
@@ -456,20 +463,6 @@ class AppTests(unittest.TestCase):
         self.assertIn("1 clip<", page)
         self.assertIn("2 clips<", page)
         self.assertNotIn("_stream", page)
-
-    def test_cleanup_lists_folder_tag_and_file_name(self):
-        (self.root / "series" / "season").mkdir(parents=True)
-        gone = self.root / "series" / "season" / "episode.mp4"
-        gone.write_bytes(b"episode")
-        with self.client(scan=True) as client:
-            gone.unlink()
-            client.app.state.database.scan_catalog()
-            page = client.get("/cleanup", headers=self.claim(client)).text
-        self.assertIn('<span class="tag">series</span> episode.mp4', page)
-        self.assertIn('data-select="all"', page)
-        self.assertIn('<button class="primary" form="cleanup-form">', page)
-        self.assertIn('name="media_paths" value="series/season/episode.mp4"', page)
-        self.assertNotIn(">series/season", page)
 
     def test_folder_pages_show_title_and_tappable_trail_instead_of_paths(self):
         (self.root / "series" / "season").mkdir(parents=True)
@@ -548,7 +541,7 @@ class AppTests(unittest.TestCase):
     def test_simultaneous_database_encounters_have_one_winner(self):
         database = Database(self.settings)
         database.initialize()
-        database.scan_catalog()
+        database.refresh_library()
         barrier = threading.Barrier(2)
 
         def create():

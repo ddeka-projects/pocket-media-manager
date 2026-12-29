@@ -5,9 +5,9 @@ and configuration are in [design.md](design.md).
 
 ## Screens
 
-- **Scan Library** discovers files and updates availability. Nothing else finds
-  new files: there is no scan at startup and no file watcher. A failed scan
-  keeps the previous catalog.
+- **Refresh Library** matches the catalog to your media folder and shows what was
+  added and removed. Nothing else finds new files: there is no scan at startup
+  and no file watcher. See [Refreshing](#refreshing).
 - **Recommend** picks a clip from the whole library.
 - **Recommend with Selections** picks only from the top-level folders you tick,
   including everything inside them. Selections are remembered until you change
@@ -17,7 +17,7 @@ and configuration are in [design.md](design.md).
   are red, each with a text badge.
 - **Stream** plays files from the separate Stream folder, with no catalog,
   recommendations, or feedback.
-- **Address Other Feedback**, **Clean Up**, and **Reset Library** are under
+- **Address Other Feedback** and **Reset Library** are under
   [Maintenance](#maintenance).
 
 Actions that need a catalog are hidden until one exists. The player (VLC at
@@ -67,7 +67,7 @@ these picks.
 - Pauses, exclusions, and folder selections apply first. With no recent clips
   left, every pick is a normal one.
 
-A new filename needs Scan Library before it can be recommended; a replacement
+A new filename needs Refresh Library before it can be recommended; a replacement
 under the same name does not.
 
 ## Using several devices
@@ -84,9 +84,21 @@ VLC playback already in progress keeps working when control moves.
 
 The app recognizes a clip by its folder and filename. Replacing or editing a
 file under the same name keeps its preferences, history, and any Something Else
-flag. Renaming or moving it creates a new clip with no history, and the old
-record becomes a Clean Up candidate. If a file returns to its old path, it gets
-its old record back, unless Clean Up removed it.
+flag. Renaming or moving it creates a new clip with no history.
+
+### Refreshing
+
+Refresh Library adds new files and **deletes the record of every file it cannot
+find**, including its preferences, flags, and history. Media files are never
+deleted. A renamed or moved file therefore appears as one removed and one added.
+
+- When replacing a file with an edited version, put the new one in place
+  **before** refreshing. Refreshing while the file is missing erases its history,
+  and it starts fresh when it returns.
+- If more than 10% of the catalog is missing, the app changes nothing and asks
+  first, since a drive or folder may be disconnected. An unreadable folder stops
+  the refresh, also without changes.
+- A backup is saved before anything is deleted.
 
 The app never changes media files. Playback addresses stay the same across
 restarts, for example `http://<PC>:8787/media/Anime/clip.mp4`. The app does not
@@ -95,14 +107,11 @@ transcode, save playback positions, or track whether you finished a clip.
 ## Maintenance
 
 - **Address Other Feedback** lists files flagged Remake, Fix, or Trim. Marking
-  one addressed makes it eligible again. Editing the file or scanning does not
+  one addressed makes it eligible again. Editing the file or refreshing does not
   clear the flag.
-- **Clean Up** checks catalogued files, lists the missing ones, and deletes the
-  records you select with all their history. It does not find new files.
 - **Reset Library** clears the catalog, all feedback and history, and your
-  player and folder choices. Scan Library rebuilds the catalog.
-
-Clean Up and Reset save a backup first and never delete media files.
+  player and folder choices. It saves a backup first and never deletes media
+  files. Refresh Library rebuilds the catalog.
 
 ## Storage and backups
 
@@ -118,15 +127,15 @@ take it with you when replacing a checkout. While the server runs, open the
 database only on the Windows PC, not over the network share.
 
 The app makes one verified backup per UTC day while running, plus one before
-each cleanup or reset, and keeps the latest seven.
+each reset or refresh that deletes records, and keeps the latest seven.
 
 **To restore:** stop the server, rename the whole `data` folder, create a new
 `data` folder, and copy a backup into it as `pocket-media.sqlite3`. Start the
 server, check your library, and only then delete the renamed folder.
 
 **To start over:** stop the server, move `data` aside, start the server, and
-choose Scan Library. Do the same if the app reports an unsupported database
+choose Refresh Library. Do the same if the app reports an unsupported database
 version; older versions are not converted.
 
-**To use a different media directory:** change `.env`, restart, and scan. Clips
-that are not there become unavailable but keep their records until Clean Up.
+**To use a different media directory:** move `data` aside too, or the first
+refresh will offer to delete the records of every clip that is not there.

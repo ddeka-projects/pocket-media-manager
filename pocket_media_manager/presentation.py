@@ -27,13 +27,17 @@ def _page(title: str, body: str, status_code: int = 200) -> HTMLResponse:
 
 
 # Button kinds: "" (neutral), "primary" (one per screen), "quiet", "pill", "compact", "danger".
-def _form(action: str, label: str, fields: dict | None = None, kind: str = "") -> str:
+def _form(
+    action: str, label: str, fields: dict | None = None, kind: str = "", busy: str = ""
+) -> str:
+    # app.js shows the busy label while the request runs.
     inputs = "".join(
         f'<input type="hidden" name="{escape(str(key), quote=True)}" '
         f'value="{escape(str(value), quote=True)}">'
         for key, value in (fields or {}).items()
     )
-    return f'<form method="post" action="{escape(action, quote=True)}">{inputs}<button class="{kind}">{escape(label)}</button></form>'
+    waiting = f' data-busy-label="{escape(busy, quote=True)}"' if busy else ""
+    return f'<form method="post" action="{escape(action, quote=True)}">{inputs}<button class="{kind}"{waiting}>{escape(label)}</button></form>'
 
 
 def _link(url: str, label: str, kind: str = "") -> str:
@@ -81,7 +85,7 @@ def _error(request: Request, code: int, message: str, error_code: str | None = N
             if pending
             else _link("/", "Home")
             + _link("/explore", "Explore")
-            + _form("/library/scan", "Scan Library")
+            + _form("/library/refresh", "Refresh Library", busy="Refreshing…")
         )
         return _page(
             "Unable to continue",
@@ -149,6 +153,50 @@ def _feedback_page(request: Request, encounter: dict, launch: dict | None = None
         body += _link("/feedback/other?encounter_id=" + identifier, "Something Else", "quiet")
     body += "</div>"
     return _page("Feedback", body)
+
+
+def _file_list(title: str, paths: list[str], limit: int = 20) -> str:
+    if not paths:
+        return ""
+    items = "".join(f"<li>{_media_label(path)}</li>" for path in paths[:limit])
+    if len(paths) > limit:
+        items += f"<li>and {len(paths) - limit} more</li>"
+    return (
+        f'<h2 class="explore-heading">{title} <span class="explore-count">({len(paths)})</span></h2>'
+        f'<ul class="file-list">{items}</ul>'
+    )
+
+
+def _refresh_page(result: dict) -> HTMLResponse:
+    added, removed = result["added"], result["removed"]
+    if not result["saved"]:
+        return _page(
+            "Many files are missing",
+            f"<h1>Many files are missing</h1><p>{len(removed)} catalogued files were not found. "
+            "If you did not remove them, check that the media drive and folders are connected. "
+            "Nothing has been changed.</p><p>Continuing deletes their preferences, flags, and "
+            "history. A database backup is saved first.</p>"
+            + _link("/", "Cancel", "primary")
+            + _file_list("Missing", removed)
+            + _form(
+                "/library/refresh",
+                f"Delete {len(removed)} Records",
+                {"confirmed": "true"},
+                "danger",
+                busy="Refreshing…",
+            ),
+        )
+    clips = f"{result['total']} clip" + ("" if result["total"] == 1 else "s")
+    body = "<h1>Library refreshed</h1><p>"
+    body += "" if added or removed else "Nothing has changed. "
+    body += f"{clips} in your library.</p>" + _link("/", "Home", "primary")
+    body += _file_list("Added", added) + _file_list("Removed", removed)
+    if removed:
+        body += (
+            "<p>These files were no longer in the media folder, so their preferences and "
+            "history were deleted. A database backup was saved first.</p>"
+        )
+    return _page("Library refreshed", body)
 
 
 def _line_icon(*paths: str) -> str:

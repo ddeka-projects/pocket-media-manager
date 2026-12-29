@@ -239,7 +239,18 @@
       url.search = body.toString();
       await navigate(url.href);
     } else {
+      const button = event.submitter;
+      const label = button?.textContent;
+      if (button?.dataset.busyLabel) {
+        button.disabled = true;
+        button.textContent = button.dataset.busyLabel;
+      }
       await navigate(url.href, {method: "POST", body});
+      // Still on this page after an error, so make the button usable again.
+      if (button?.dataset.busyLabel) {
+        button.disabled = false;
+        button.textContent = label;
+      }
     }
   });
 

@@ -24,6 +24,8 @@ FEEDBACK = {
 }
 OTHER_FEEDBACK = {"remake": "Remake", "fix": "Fix", "trim": "Trim"}
 SCHEMA_VERSION = 3
+# Refreshing asks first when more than this share of the catalog is missing.
+CONFIRM_REMOVAL_SHARE = 0.1
 
 
 def now_iso() -> str:
@@ -93,7 +95,7 @@ class Database:
                     f"Database version {version} is not supported by this build. "
                     "This build requires a fresh database; no migration is provided. "
                     f"Stop the server and move {self.settings.data_root} aside, "
-                    "then start again and use Scan Library. Media files are unchanged."
+                    "then start again and use Refresh Library. Media files are unchanged."
                 )
             if (
                 version == 0
@@ -220,21 +222,22 @@ class Database:
                 self._save_setting(conn, key, value)
         return self.preferences()
 
-    def library_state(self) -> dict[str, bool]:
-        """Only table emptiness is needed to choose Home actions."""
+    def has_media(self) -> bool:
+        """Only catalog emptiness is needed to choose Home actions."""
         with self.connect() as conn:
-            return {
-                "has_media": conn.execute("SELECT 1 FROM media LIMIT 1").fetchone() is not None,
-                "has_encounters": conn.execute("SELECT 1 FROM encounters LIMIT 1").fetchone()
-                is not None,
-            }
+            return conn.execute("SELECT 1 FROM media LIMIT 1").fetchone() is not None
 
     def _require_root(self) -> None:
         info = self.settings.media_root.stat()
         if not stat.S_ISDIR(info.st_mode):
             raise OSError("The media directory is unavailable; the previous catalog was preserved")
 
-    def scan_catalog(self) -> int:
+    def refresh_library(self, confirmed: bool = False) -> dict[str, Any]:
+        """Match the catalog to the media directory, deleting records of missing files.
+
+        Nothing is saved without confirmation when a large share is missing: that is
+        more likely a disconnected or misconfigured folder than deliberate cleanup.
+        """
         with self.scan_lock:
             self._require_root()
             root = self.settings.media_root
@@ -262,34 +265,43 @@ class Database:
                     if not _is_link(info) and stat.S_ISREG(info.st_mode):
                         found.append(path.relative_to(root).as_posix())
             self._require_root()
+            with self.connect() as conn:
+                self.require_idle(conn)
+                known = [row[0] for row in conn.execute("SELECT relative_path FROM media")]
+            # Reuse the first catalogued spelling when Windows casing changes.
+            spelling = {_path_key(path): path for path in known}
+            present = {spelling.get(_path_key(path), path) for path in found}
+            result = {
+                "total": len(present),
+                "added": sorted(present.difference(known), key=str.lower),
+                "removed": sorted(set(known) - present, key=str.lower),
+                "saved": True,
+            }
+            if len(result["removed"]) > len(known) * CONFIRM_REMOVAL_SHARE and not confirmed:
+                return {**result, "saved": False}
+            if result["removed"]:
+                self.backup()
             with self.connect(write=True) as conn:
                 self.require_idle(conn)
-                previous = {
-                    _path_key(row["relative_path"]): row["relative_path"]
-                    for row in conn.execute("SELECT relative_path FROM media")
-                }
-                conn.execute("UPDATE media SET available=0 WHERE available=1")
-                for path in found:
-                    # Reuse the first catalogued spelling when Windows casing changes.
-                    path = previous.get(_path_key(path), path)
-                    conn.execute(
-                        """INSERT INTO media (relative_path) VALUES (?)
-                        ON CONFLICT(relative_path) DO UPDATE SET available=1""",
-                        (path,),
-                    )
-            return len(found)
+                # Deleting a media record also deletes its encounters.
+                conn.executemany(
+                    "DELETE FROM media WHERE relative_path=?",
+                    [(path,) for path in result["removed"]],
+                )
+                conn.executemany(
+                    """INSERT INTO media (relative_path) VALUES (?)
+                    ON CONFLICT(relative_path) DO UPDATE SET available=1""",
+                    [(path,) for path in present],
+                )
+            return result
 
-    def media_rows(
-        self, include_blocked: bool = False, unavailable: bool = False
-    ) -> list[dict[str, Any]]:
-        where = "available=0" if unavailable else "available=1"
-        if not include_blocked:
-            where += " AND other_feedback IS NULL"
+    def media_rows(self) -> list[dict[str, Any]]:
         with self.connect() as conn:
             return [
                 dict(row)
                 for row in conn.execute(
-                    f"SELECT * FROM media WHERE {where} ORDER BY relative_path COLLATE NOCASE"
+                    """SELECT * FROM media WHERE available=1 AND other_feedback IS NULL
+                    ORDER BY relative_path COLLATE NOCASE"""
                 )
             ]
 
@@ -367,7 +379,7 @@ class Database:
     def verify_media(self, media_path: str) -> Path:
         media = self.media(media_path)
         if not media["available"]:
-            raise ValueError("File is unavailable; use Scan Library")
+            raise ValueError("File is unavailable; use Refresh Library")
         self._require_root()
         try:
             path = self._catalog_path(media["relative_path"])
@@ -377,7 +389,7 @@ class Database:
                 conn.execute(
                     "UPDATE media SET available=0 WHERE relative_path=?", (media["relative_path"],)
                 )
-            raise ValueError("File was removed; use Scan Library") from None
+            raise ValueError("File was removed; use Refresh Library") from None
         if (
             not stat.S_ISREG(info.st_mode)
             or path.suffix.lower() not in self.settings.supported_extensions
@@ -386,34 +398,8 @@ class Database:
                 conn.execute(
                     "UPDATE media SET available=0 WHERE relative_path=?", (media["relative_path"],)
                 )
-            raise ValueError("File is unavailable; use Scan Library")
+            raise ValueError("File is unavailable; use Refresh Library")
         return path
-
-    def check_available_paths(self) -> None:
-        """Check catalogued paths only; discover nothing and commit no partial check."""
-        with self.scan_lock:
-            self._require_root()
-            with self.connect() as conn:
-                self.require_idle(conn)
-                paths = [
-                    row[0]
-                    for row in conn.execute("SELECT relative_path FROM media WHERE available=1")
-                ]
-            missing = []
-            for media_path in paths:
-                try:
-                    info = self._catalog_path(media_path).stat()
-                    if not stat.S_ISREG(info.st_mode):
-                        missing.append(media_path)
-                except (FileNotFoundError, NotADirectoryError, ValueError):
-                    missing.append(media_path)
-            self._require_root()
-            with self.connect(write=True) as conn:
-                self.require_idle(conn)
-                conn.executemany(
-                    "UPDATE media SET available=0 WHERE relative_path=?",
-                    [(path,) for path in missing],
-                )
 
     def create_encounter(self, media_path: str, return_path: str) -> dict[str, Any]:
         media_path = self.media(media_path)["relative_path"]
@@ -581,16 +567,6 @@ class Database:
             self.require_idle(conn)
             conn.executemany(
                 "UPDATE media SET other_feedback=NULL WHERE relative_path=?",
-                [(path,) for path in paths],
-            )
-
-    def cleanup(self, media_paths: list[str]) -> None:
-        paths = [self.media(path)["relative_path"] for path in media_paths]
-        self.backup()
-        with self.connect(write=True) as conn:
-            self.require_idle(conn)
-            conn.executemany(
-                "DELETE FROM media WHERE relative_path=? AND available=0",
                 [(path,) for path in paths],
             )
 
