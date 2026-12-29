@@ -22,13 +22,12 @@ launches players, and commits feedback to SQLite.
 | `process_lock.py` | OS-released lifetime guard for the app's data folder. |
 | `logging_setup.py`, `errors.py` | Bounded logs and consistent request errors. |
 | `scripts/` | PowerShell setup, foreground/background launch, tasks, and restart. |
-| `tests/` | Maintained behavior and operating-convention tests. |
+| `tests/` | Behavior tests. `test_common.py` covers modules shared with the sibling apps. |
 
 The browser shell keeps a random page ID and server-issued token in memory.
 Internal links and forms fetch server-rendered pages into the same document,
 keeping control through navigation. A duplicate tab or refresh creates a new
-identity. Player and folder preferences are shared database settings; there is
-no browser preference cookie. Taking control reloads the same saved choices.
+identity.
 
 Ordinary HTML and JSON requests have a 12-second deadline, including response
 bodies. A timeout releases the busy indicator and reports an uncertain save
@@ -42,29 +41,47 @@ conflicting or repeated feedback safely. A process guard is acquired before
 initialization or scanning, preventing a second app server on the same data,
 even when configured on a different port.
 
+These files are kept byte-identical in all four Pocket apps, so change them in
+every app or not at all: `controller.py`, `env.py`, `errors.py`, `health.py`,
+`logging_setup.py`, `process_lock.py`, `scripts/*.ps1` except `app-settings.ps1`,
+`restart-server.cmd`, and `tests/test_common.py`.
+
+## HTTP interface
+
+Only the app's own pages use these routes; there is no API for other programs.
+Pages are HTML, and saves redirect to the next page. `POST /settings/player` and
+`POST /stream/play` return JSON to `app.js`. Errors are HTML or JSON depending on
+the `Accept` header, with JSON shaped as
+`{"ok":false,"error":{"code":"...","message":"..."}}`.
+
+Normal requests need `X-Page-Id` and the `X-Controller-Token` issued by
+`POST /api/controller/claim` or `/takeover`. While a clip awaits feedback, other
+operations return 409 `feedback_required`, or redirect to the feedback page.
+`/health`, static assets, and `/media/{relative_path}` need no ownership. GET
+requests never select, launch, or scan clips.
+
 ## Catalog and stored state
 
-The database uses schema 3 with three tables: `media`, `encounters`, and
-`settings`. Older schemas are rejected; there is no migration. Start a fresh
-data folder when upgrading from an older version.
+The database (schema 3) lives with its backups in the repository's gitignored
+`data/` folder. Other schema versions are rejected; there is no migration.
+`Settings.data_root` has no default, which keeps tests away from real data.
 
-`media.relative_path` is the primary key, using a consistent Windows path
-representation and forward separators while retaining valid filenames. A
-scan retains the first catalogued spelling when only Windows casing changes;
-case-sensitive development filesystems keep distinct paths distinct. A
-same-path edit or replacement keeps its row, preferences, encounters, and
-maintenance flag. Moving or renaming a file creates a new identity and leaves
-the old path eligible for cleanup. The row stores availability, Favorite,
-Less often count, Not for me, and nullable Remake/Fix/Trim feedback. There is no
-file-version identity or separate maintenance-task table.
+| Table | Stored data |
+| --- | --- |
+| `media` | `relative_path` primary key, `available`, `favorite`, `less_often_count`, `not_for_me`, nullable `other_feedback` (Remake/Fix/Trim). |
+| `encounters` | UUID `id`, `media_path` reference, `selected_at`, nullable `feedback`, `closed_at`, `return_path`, `launch_status`. |
+| `settings` | Shared player and folder choices, and backup bookkeeping. |
 
-Encounters use random UUID primary keys, a media-path reference, selection and
-closure times, a closing response, return path, and launch status. Null response
-and closure time mean pending. Ordinary feedback, No feedback, and maintenance
-responses close the encounter; preference toggles do not. A transaction commits
-the closing response and media changes together, so retries do not increment or
-decrement a counter twice. Only one encounter can await feedback. The response
-and closure time also supply enjoyment history and cooldowns to the recommender.
+Paths use forward separators. A scan keeps the first catalogued spelling when
+only Windows casing changes; case-sensitive development filesystems keep
+distinct paths distinct.
+
+An encounter is created before the player opens; null feedback and closure time
+mean pending, and only one can be pending. A requested launch is not a completed
+viewing. Feedback and its media changes commit together, so repeating a request
+never counts twice, and a different response to a closed encounter is rejected.
+Favorite and restore toggles save without closing it. Times are UTC, and
+cooldowns and enjoyment history are derived from encounters.
 
 Recent-file priority needs no stored state. Each recommendation reads the
 candidates' file dates and takes the later of creation and modification: copying
@@ -75,37 +92,17 @@ share of picks, rather than a larger weight, keeps the effect predictable
 whatever the library size. The window, share, boost, and cooldown lengths are
 constants at the top of `recommender.py`.
 
-Each Less often response adds a count; each Enjoyed it removes one, stopping at
-zero. Its weight multiplier is `2 ** -less_often_count`; elapsed time does not
-clear the count. Restore normal frequency resets it. Not for me and outstanding
-maintenance remain separate exclusions.
-
-The settings table holds one player choice (initially VLC), one folder
-selection (initially empty), and automatic-backup bookkeeping. It does not
-identify browsers or duplicate the pending encounter.
-
-The database and its snapshots live in the repository's gitignored `data/`
-folder, so the media directory holds only media. If `data/` has no database but
-the media directory has the former `.pocket-media-manager` one, startup imports
-a verified copy with its snapshots. It holds the older builds' media-directory
-lock while copying, publishes the database last, and leaves the source intact.
-`Database._import_previous_data` can be removed once that import has run.
-`Settings.data_root` has no default, which keeps tests away from real data.
-
-Startup initializes storage and backups without scanning. Scan Library walks
-the media tree explicitly and publishes catalog availability only after a
-successful full scan. Clean Up checks only stored available paths, then offers
-deletion of selected missing media and their encounters. Reset Library clears
-all three tables. Both destructive actions save a verified snapshot first.
-Home visibility uses table-existence checks, not eligibility or task counts.
+Startup initializes storage without scanning. A scan publishes availability only
+after walking the whole tree successfully. Clean Up checks only stored paths.
+Backups use SQLite's backup API, pass an integrity check, and are published
+atomically; checks run at startup and hourly. Home decides which actions to show
+from table emptiness, not eligibility or task counts.
 
 VLC media addresses are derived from the configured origin and URL-encoded
 media-root relative path: `/media/{relative_path}`. The same endpoint serves
-Stream files without cataloguing them. There is no random-token registry or
-stored URL; links stay stable across app restarts while origin and path stay
-the same. mpv opens the local Windows path. File-serving checks still restrict
-access to supported media types inside the root and exclude linked paths.
-The app stores no playback positions and does not infer viewing completion.
+Stream files without cataloguing them. mpv opens the local Windows path.
+File serving is restricted to supported media types inside the root and
+excludes linked paths.
 
 ## Interface conventions
 
@@ -134,7 +131,7 @@ one card and button vocabulary, so meaning stays consistent:
 
 Settings load from the root `.env`, then real environment values override it.
 Quoted Windows backslashes stay literal. Invalid paths, ports, or values stop
-startup with a logged explanation. Old unprefixed variable names are not used.
+startup with a logged explanation.
 
 | Variable | Meaning / default |
 | --- | --- |
