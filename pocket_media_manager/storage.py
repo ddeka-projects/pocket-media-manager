@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 import stat
+import time
 import uuid
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
@@ -27,6 +28,19 @@ SCHEMA_VERSION = 3
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+
+
+def file_changed_at(info: os.stat_result) -> str | None:
+    """Return when a file was added or edited, whichever is later.
+
+    Copying keeps an old modification time and replacing can keep an old creation
+    time, so neither is enough alone. Dates in the future are not believable.
+    """
+    created = getattr(info, "st_birthtime", info.st_ctime if os.name == "nt" else info.st_mtime)
+    past = [value for value in (created, info.st_mtime) if value <= time.time()]
+    if not past:
+        return None
+    return datetime.fromtimestamp(max(past), timezone.utc).isoformat(timespec="microseconds")
 
 
 def normalize_relative_path(value: str) -> str:
@@ -272,21 +286,32 @@ class Database:
                 SELECT m.*,
                     COALESCE(h.enjoyed_count,0) AS enjoyed_count,
                     h.last_enjoyed_at, h.last_offered_at, h.last_too_soon_at,
-                    h.last_not_in_mood_at
+                    h.last_not_in_mood_at, h.recent_priority_used_at
                 FROM media m LEFT JOIN (
                     SELECT media_path,
                         SUM(feedback='enjoyed') AS enjoyed_count,
                         MAX(CASE WHEN feedback='enjoyed' THEN closed_at END) AS last_enjoyed_at,
                         MAX(CASE WHEN launch_status='requested' THEN selected_at END) AS last_offered_at,
                         MAX(CASE WHEN feedback='too_soon' THEN closed_at END) AS last_too_soon_at,
-                        MAX(CASE WHEN feedback='not_in_mood' THEN closed_at END) AS last_not_in_mood_at
+                        MAX(CASE WHEN feedback='not_in_mood' THEN closed_at END) AS last_not_in_mood_at,
+                        MAX(CASE WHEN launch_status='requested'
+                            AND feedback IS NOT 'not_in_mood'
+                            THEN selected_at END) AS recent_priority_used_at
                     FROM encounters GROUP BY media_path
                 ) h ON h.media_path=m.relative_path
                 WHERE m.available=1 AND m.not_for_me=0 AND m.other_feedback IS NULL
                 ORDER BY m.relative_path COLLATE NOCASE
                 """
             )
-            return [dict(row) for row in rows]
+            candidates = [dict(row) for row in rows]
+        for candidate in candidates:
+            try:
+                info = (self.settings.media_root / candidate["relative_path"]).stat()
+                candidate["file_changed_at"] = file_changed_at(info)
+            except OSError:
+                # verify_media handles missing files if this clip is picked.
+                candidate["file_changed_at"] = None
+        return candidates
 
     def media(self, media_path: str) -> dict[str, Any]:
         media_path = normalize_relative_path(media_path)

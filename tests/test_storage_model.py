@@ -2,17 +2,23 @@
 
 from pathlib import Path
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import ntpath
+import os
 import sqlite3
+import time
 import unittest
 from unittest.mock import patch
 
 from pocket_media_manager.config import Settings
+from pocket_media_manager.recommender import recent_boost
 from pocket_media_manager.storage import (
     Conflict,
     Database,
     FeedbackRequired,
+    file_changed_at,
     normalize_relative_path,
 )
 
@@ -127,6 +133,65 @@ class StorageModelTests(unittest.TestCase):
         self.assertEqual(3, candidate["enjoyed_count"])
         with self.assertRaises(Conflict):
             self.database.submit_feedback(encounter["id"], "enjoyed")
+
+    def test_file_change_date_is_the_later_believable_date(self):
+        now = time.time()
+        day = 86400
+        for created, modified, expected in (
+            (now - day, now - 90 * day, now - day),  # copied in with an old modified date
+            (now - 90 * day, now - day, now - day),  # edit saved over the original
+            (now - day, now + 90 * day, now - day),  # wrong clock on one date
+            (now + day, now + day, None),
+        ):
+            with self.subTest(created=created - now, modified=modified - now):
+                info = SimpleNamespace(st_birthtime=created, st_ctime=created, st_mtime=modified)
+                result = file_changed_at(info)
+                if expected is None:
+                    self.assertIsNone(result)
+                else:
+                    self.assertAlmostEqual(
+                        datetime.fromisoformat(result).timestamp(), expected, places=3
+                    )
+
+    def test_openings_use_up_recent_priority_until_the_file_is_replaced(self):
+        name = self.add_file()
+        self.database.scan_catalog()
+
+        def has_priority():
+            return recent_boost(self.database.candidates()[0], datetime.now(timezone.utc)) > 0
+
+        def play(response, error=None):
+            encounter = self.open_clip(name)
+            with self.database.playback(encounter["id"]) as conn:
+                self.database.mark_launch(conn, encounter["id"], error)
+            self.database.submit_feedback(encounter["id"], response)
+
+        self.assertTrue(has_priority())
+        play("not_in_mood")
+        self.assertTrue(has_priority())
+        play("no_feedback", error="Player missing")
+        self.assertTrue(has_priority())
+        play("less_often")
+        self.assertFalse(has_priority())
+        # A later Not in the mood does not bring used priority back.
+        play("not_in_mood")
+        self.assertFalse(has_priority())
+
+        time.sleep(0.05)
+        self.add_file()
+        self.assertTrue(has_priority())
+        self.assertEqual(1, self.database.media(name)["less_often_count"])
+        (self.root / name).unlink()
+        self.assertIsNone(self.database.candidates()[0]["file_changed_at"])
+
+    @unittest.skipUnless(os.name == "nt", "Windows keeps creation and modification independent")
+    def test_file_copied_in_with_an_old_modified_date_counts_as_recent(self):
+        name = self.add_file()
+        old = time.time() - 400 * 86400
+        os.utime(self.root / name, (old, old))
+        self.database.scan_catalog()
+        changed = datetime.fromisoformat(self.database.candidates()[0]["file_changed_at"])
+        self.assertLess(datetime.now(timezone.utc) - changed, timedelta(minutes=5))
 
     def test_pending_feedback_and_global_preferences_survive_database_reopening(self):
         name = self.add_file()

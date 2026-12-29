@@ -17,7 +17,7 @@ launches players, and commits feedback to SQLite.
 | `presentation.py`, `static/` | Server-rendered HTML, styles, and browser navigation. |
 | `playback.py` | mpv launch and stable path-based VLC links. |
 | `storage.py` | SQLite transactions, scans, verification, and backups. |
-| `recommender.py` | Recommendation eligibility and weights. |
+| `recommender.py` | Recommendation eligibility, weights, and the share of picks for recent files. |
 | `controller.py` | Explicit per-page control with no expiry. |
 | `process_lock.py` | OS-released lifetime guard for the app's media directory. |
 | `logging_setup.py`, `errors.py` | Bounded logs and consistent request errors. |
@@ -65,6 +65,15 @@ responses close the encounter; preference toggles do not. A transaction commits
 the closing response and media changes together, so retries do not increment or
 decrement a counter twice. Only one encounter can await feedback. The response
 and closure time also supply enjoyment history and cooldowns to the recommender.
+
+Recent-file priority needs no stored state. Each recommendation reads the
+candidates' file dates and takes the later of creation and modification: copying
+a file in keeps its old modification date, while replacing one can keep its old
+creation date. Future dates are ignored. Priority ends at the first requested
+launch selected after that date whose response is not Not in the mood. A fixed
+share of picks, rather than a larger weight, keeps the effect predictable
+whatever the library size. The window, share, boost, and cooldown lengths are
+constants at the top of `recommender.py`.
 
 Each Less often response adds a count; each Enjoyed it removes one, stopping at
 zero. Its weight multiplier is `2 ** -less_often_count`; elapsed time does not

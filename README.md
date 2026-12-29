@@ -77,7 +77,9 @@ A previous page discovers a transfer on its next request; the server rejects
 its actions. Active saves and player launches finish before control transfers.
 
 - **Recommend** chooses from the eligible library. **Recommend with Selections**
-  limits that same engine to selected folders and descendants.
+  limits that same engine to selected folders and descendants. About one pick
+  in four favors files added or edited in the last 30 days that you have not
+  opened since. [How recent files are favored](docs/usage.md#recently-added-and-edited-files).
 - **Explore** browses folders and deliberately opens a clip, including clips
   temporarily excluded by a cooldown. Favorite clips stand out in green;
   Not for me clips stand out in red, with text badges too.
@@ -88,8 +90,8 @@ its actions. Active saves and player launches finish before control transfers.
   Clean Up are always available. Recommend, Recommend with Selections, Explore,
   and Address Other Feedback appear once the catalog contains records.
 - **Favorite** is a lasting preference independent of a response. **Enjoyed it**
-  reports enjoyment; **Too soon** pauses recommendations for 72 hours;
-  **Not in the mood** pauses them for 48 hours. Each **Less often** response
+  reports enjoyment; **Too soon** pauses recommendations for 5 days;
+  **Not in the mood** pauses them for 3 days (72 hours). Each **Less often** response
   halves its recommendation weight again; Enjoyed it removes one reduction,
   and Restore normal frequency clears them. **Not for me** excludes the clip
   until restored and removes Favorite. **No feedback** closes a clip without

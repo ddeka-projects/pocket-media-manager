@@ -55,8 +55,8 @@ When the player opens, the browser displays feedback:
   submit a response. It stays set until you remove it or choose Not for me.
 - **Enjoyed it** records a positive report for this encounter and reduces its
   Less often count by one, never below zero.
-- **Too soon** pauses this clip's recommendations for 3 days (72 hours), app-wide.
-- **Not in the mood** pauses this clip's recommendations for 48 hours, app-wide.
+- **Too soon** pauses this clip's recommendations for 5 days (120 hours), app-wide.
+- **Not in the mood** pauses this clip's recommendations for 3 days (72 hours), app-wide.
 - **Less often** increases a lasting frequency-penalty count. Each count halves
   the recommendation weight, so repeated responses reduce it further.
 - **Not for me** removes Favorite and excludes it from recommendations until
@@ -85,8 +85,8 @@ The current tuning is a starting point:
 | --- | --- |
 | Favorite | A fourfold base-weight boost while enabled; timing and exclusion rules still apply. |
 | Enjoyed it | Removes one Less often count, stopping at zero, and builds lasting interest, capped at five positive reports. Recent enjoyment also reduces repeat priority, gradually returning to normal over 24 hours. |
-| Too soon | A full 3-day (72-hour) pause from the response time across all devices, including for Favorites. |
-| Not in the mood | A full 48-hour pause from the response time across all devices, including for Favorites. |
+| Too soon | A full 5-day (120-hour) pause from the response time across all devices, including for Favorites. |
+| Not in the mood | A full 3-day (72-hour) pause from the response time across all devices, including for Favorites. |
 | Less often | Adds one count: the weight multiplier is 1/2, 1/4, 1/8, and so on. Counts persist until reduced by Enjoyed it or cleared with Restore normal frequency. |
 | Not for me | Removes Favorite and excludes it until Allow recommendations again is used. Explore remains available. |
 | No feedback | Adds no rating or lasting preference. The ordinary offer still receives a brief five-minute repeat penalty. |
@@ -107,6 +107,34 @@ disappears completely; other eligibility rules still apply. Selecting the same
 response on a later encounter starts a new cooldown from that response, without
 automatic escalation. Restoring a lasting preference does not cancel other
 timing or maintenance restrictions.
+
+### Recently added and edited files
+
+New and freshly edited files would rarely come up by chance in a large library,
+so about one recommendation in four is drawn only from recent clips. The other
+picks use the whole eligible library, recent clips included. Nothing on screen
+marks a recent pick.
+
+- **What counts as recent:** the file was created or modified in the last 30
+  days, whichever date is later. This covers new files and an edited version
+  saved over the original under the same name. A same-name replacement keeps
+  its feedback history. Anything else that rewrites a file, such as editing its
+  tags, also makes it recent.
+- **One opening per change:** a clip keeps this priority until you open it,
+  from a recommendation or Explore. Not in the mood does not use it up: after
+  the usual 3-day pause the clip has priority again, if it is still within its
+  30 days. A failed player launch does not use it up either. Editing or
+  replacing the file later starts a new 30 days.
+- **Order among recent clips:** the newest get up to three times the weight,
+  fading evenly to normal at 30 days. Favorite, Enjoyed it, and Less often
+  still apply.
+- **Other rules come first:** cooldowns, Not for me, outstanding maintenance,
+  and selected folders are applied before the recent draw. With no recent clips
+  left, every pick uses the normal weights.
+
+File dates are read when you ask for a recommendation and are not stored. A new
+filename still needs Scan Library before it can be recommended; a same-name
+replacement does not.
 
 If nothing is currently eligible, the app explains why; it does not quietly
 override your responses. You can manually choose a clip through Explore,
